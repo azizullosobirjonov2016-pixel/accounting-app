@@ -213,7 +213,15 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Material dona ochilganda ombordan olinadi; tayyor mahsulot faqat 8-bosqich (sinov) yopilganda omborga kiradi
 - Seriya raqami `DR-YYYY-NNNN`, prefiks `serialPrefix` sozlamasida
 - Faktura va buyurtmada bir mahsulot bir necha qatorda bo'lsa, qoldiq jamlab tekshiriladi
-- Hali yo'q: zaxira nusxada (backup) donalar, sotuvda seriya raqamini tanlash, ish haqi/elektr/brakning tannarxga qo'shilishi
+- Hali yo'q: sotuvda seriya raqamini tanlash
+
+## 🔄 2026-12-23: zaxira nusxa va haqiqiy tannarx
+
+- `GET /api/backup`, `POST /api/backup/restore` (admin): jadvallar o'z ID'si bilan, bitta tranzaksiyada tiklanadi; eski fayllar ham qabul qilinadi. Avvalgi usul fakturalarni qayta "sotib", qoldiqni kamaytirar va daromadni ikkilantirar edi
+- Tannarx (reja/haqiqat): material + ish haqi + elektr + brak + umumiy xarajat. Faqat `manager`/`admin` ko'radi
+- `GET /api/production/summary?month=YYYY-MM`: chiqarish, brak foizi, o'rtacha tannarx
+- Sozlamalar: `electricityPrice`, `monthlyHours`, `unitOverhead`
+- Bu boshqaruv hisobi: ombor narxi va provodkalarga qo'shilmaydi (ish haqi "Ish haqi" bo'limidan alohida xarajat bo'ladi)
 
 ## 📞 Support
 

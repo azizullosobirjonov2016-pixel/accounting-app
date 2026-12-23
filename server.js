@@ -15,6 +15,9 @@ const BASE_CURRENCY = process.env.BASE_CURRENCY || 'UZS';
 
 // Middleware
 app.use(cors());
+// Zaxira fayli katta bo'ladi (hujjat matnlari) - faqat shu manzilga va faqat admin uchun katta limit
+app.use('/api/backup/restore', (req, res, next) => authenticate(req, res, next),
+    (req, res, next) => requireRole('admin')(req, res, next), bodyParser.json({ limit: '100mb' }));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
@@ -22,10 +25,14 @@ app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.static(path.join(__dirname)));
 
 // Database initialization
-const db = new sqlite3.Database('./accounting.db', (err) => {
+const DB_FILE = './accounting.db';
+const db = new sqlite3.Database(DB_FILE, (err) => {
     if (err) console.error('Database connection error:', err);
     else console.log('Connected to SQLite database');
 });
+
+// Zaxiradan tiklash alohida ulanishda yozadi - shu payt kelgan so'rovlar xato bermay kutadi
+db.configure('busyTimeout', 10000);
 
 // Promise helpers around sqlite3's callback API
 const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
@@ -363,6 +370,10 @@ const initializeDatabase = () => {
             addColumnIfNotExists(table, 'cancelledBy', 'cancelledBy TEXT');
         });
         addColumnIfNotExists('transactions', 'invoiceId', 'invoiceId TEXT');
+        // Tannarx yozuv paytidagi stavkada saqlanadi - keyin oylik yoki tarif o'zgarsa ham o'zgarmaydi
+        addColumnIfNotExists('production_stage_log', 'laborCost', 'laborCost REAL');
+        addColumnIfNotExists('production_stage_log', 'energyCost', 'energyCost REAL');
+        addColumnIfNotExists('production_units', 'overheadShare', 'overheadShare REAL');
 
         console.log('Database schema initialized');
     });
@@ -413,7 +424,10 @@ const DEFAULT_SETTINGS = {
     taxNDFL: '12',
     defaultCurrency: BASE_CURRENCY,
     productionMarkup: '20',
-    serialPrefix: 'DR'
+    serialPrefix: 'DR',
+    electricityPrice: '0',
+    monthlyHours: '160',
+    unitOverhead: '0'
 };
 
 const COMPANY_INFO_KEYS = ['companyName', 'companyLegalForm', 'companyStir', 'companyOked', 'companyAddress',
@@ -472,7 +486,7 @@ const ACTIVITY_ENTITY_LABELS = {
     'production/recipes': 'Ishlab chiqarish kalkulyatsiyasi (retsept)', 'production/orders': 'Ishlab chiqarish buyurtmasi',
     'production/units': 'Seriyali dona',
     employees: 'Xodim', payroll: 'Ish haqi yozuvi', settings: 'Sozlamalar', 'company-info': "Tashkilot ma'lumotlari",
-    documents: 'Hujjat', users: 'Foydalanuvchi'
+    documents: 'Hujjat', users: 'Foydalanuvchi', backup: 'Zaxira nusxa'
 };
 
 const ACTIVITY_ACTION_WORDS = { POST: "qo'shildi", PUT: 'yangilandi', DELETE: 'bekor qilindi' };
@@ -486,6 +500,8 @@ function describeActivity(req, resBody) {
     if (entityKey === 'documents' && parts[2] === 'status') {
         return `${label} holati "${(req.body && req.body.status) || ''}" ga o'zgartirildi`;
     }
+
+    if (entityKey === 'backup') return 'Ma\'lumotlar zaxira nusxadan tiklandi';
 
     if (entityKey === 'production/units' && req.method === 'POST' && resBody) {
         if (Array.isArray(resBody)) return `${label} ishga tushirildi: ${resBody.map(u => u.serial).join(', ')}`;
@@ -1136,16 +1152,63 @@ app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'a
 // Dona ochilganda materiallar ombordan olinadi, tayyor mahsulot qoldig'iga faqat oxirgi bosqich (sinov)
 // yopilganda qo'shiladi - shuning uchun sinovdan o'tmagan dona sotuvga chiqa olmaydi.
 
+// powerKw - texnik topshiriqdagi shu bosqich uskunalarining o'rnatilgan quvvati
 const PRODUCTION_STAGES = [
-    { stage: 1, name: 'List va profil kesish', normHours: 3 },
-    { stage: 2, name: 'Bukish', normHours: 1.5 },
-    { stage: 3, name: "Val, disk, o'q ishlovi", normHours: 5 },
-    { stage: 4, name: 'Payvandlash', normHours: 6 },
-    { stage: 5, name: "Rotor yig'ish va balanslash", normHours: 1 },
-    { stage: 6, name: "Tozalash va bo'yash", normHours: 2.5 },
-    { stage: 7, name: "Yig'ish va elektr", normHours: 4 },
-    { stage: 8, name: 'Sinov va qadoqlash', normHours: 1 }
+    { stage: 1, name: 'List va profil kesish', normHours: 3, powerKw: 13.5 },
+    { stage: 2, name: 'Bukish', normHours: 1.5, powerKw: 7.5 },
+    { stage: 3, name: "Val, disk, o'q ishlovi", normHours: 5, powerKw: 9.7 },
+    { stage: 4, name: 'Payvandlash', normHours: 6, powerKw: 10 },
+    { stage: 5, name: "Rotor yig'ish va balanslash", normHours: 1, powerKw: 1.5 },
+    { stage: 6, name: "Tozalash va bo'yash", normHours: 2.5, powerKw: 9.5 },
+    { stage: 7, name: "Yig'ish va elektr", normHours: 4, powerKw: 0 },
+    { stage: 8, name: 'Sinov va qadoqlash', normHours: 1, powerKw: 7.5 }
 ];
+const POWER_LOAD_FACTOR = 0.6;
+
+// Bir ishchi-soat narxi: oylik / oylik soat + ish beruvchi to'laydigan ijtimoiy soliq
+const hourlyRate = (salary, settings) => {
+    const monthly = parseFloat(settings.monthlyHours) || 160;
+    return ((parseFloat(salary) || 0) / monthly) * (1 + (parseFloat(settings.taxSSV) || 0) / 100);
+};
+const energyCostOf = (stage, hours, settings) =>
+    hours * PRODUCTION_STAGES[stage - 1].powerKw * POWER_LOAD_FACTOR * (parseFloat(settings.electricityPrice) || 0);
+
+// Haqiqiy tannarx = material + ish haqi + elektr + brak (qayta ishlash vaqti) + umumiy xarajat ulushi.
+// Bu boshqaruv hisobi: ombor narxi va provodkalarga qo'shilmaydi, chunki ish haqi u yerga
+// "Ish haqi" bo'limidan alohida xarajat bo'lib tushadi - aks holda foydadan ikki marta ayirilardi.
+const actualCost = (unit, log, settings) => {
+    const sum = (rows, key) => rows.reduce((total, r) => total + (r[key] || 0), 0);
+    const passed = log.filter(l => l.result === 'pass');
+    const defects = log.filter(l => l.result !== 'pass');
+    const cost = {
+        material: unit.materialCost || 0,
+        labor: sum(passed, 'laborCost'),
+        energy: sum(passed, 'energyCost'),
+        defect: sum(defects, 'laborCost') + sum(defects, 'energyCost'),
+        overhead: unit.overheadShare !== null && unit.overheadShare !== undefined ? unit.overheadShare : parseFloat(settings.unitOverhead) || 0
+    };
+    cost.total = cost.material + cost.labor + cost.energy + cost.defect + cost.overhead;
+    cost.hours = sum(log, 'hours');
+    return cost;
+};
+
+// Reja: norma soat x xodimlarning o'rtacha soat narxi
+const plannedCost = async (unit, settings) => {
+    const avg = await dbGet('SELECT AVG(salary) AS salary FROM employees WHERE cancelledAt IS NULL AND salary > 0');
+    const hours = PRODUCTION_STAGES.reduce((total, s) => total + s.normHours, 0);
+    const cost = {
+        material: unit.materialCost || 0,
+        labor: hours * hourlyRate(avg.salary, settings),
+        energy: PRODUCTION_STAGES.reduce((total, s) => total + energyCostOf(s.stage, s.normHours, settings), 0),
+        defect: 0,
+        overhead: parseFloat(settings.unitOverhead) || 0
+    };
+    cost.total = cost.material + cost.labor + cost.energy + cost.overhead;
+    cost.hours = hours;
+    return cost;
+};
+
+const canSeeCost = (user) => ['manager', 'admin'].includes(user.role);
 
 const formatUnit = (u) => ({ ...u, materials: JSON.parse(u.materials || '[]') });
 
@@ -1172,12 +1235,43 @@ app.get('/api/production/units', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Oy bo'yicha natija (completedAt bo'yicha): chiqarish, brak foizi, o'rtacha haqiqiy tannarx
+app.get('/api/production/summary', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+    try {
+        const month = req.query.month || new Date().toISOString().slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Oy YYYY-MM ko'rinishida bo'lishi kerak" });
+        const settings = await getSettingsObject();
+        const units = await dbAll(
+            "SELECT * FROM production_units WHERE cancelledAt IS NULL AND status != 'in_progress' AND substr(completedAt, 1, 7) = ?", [month]);
+        const log = await dbAll(
+            "SELECT * FROM production_stage_log WHERE unitId IN (SELECT id FROM production_units WHERE substr(completedAt, 1, 7) = ?)", [month]);
+        const costs = units.map(u => ({ status: u.status, cost: actualCost(u, log.filter(l => l.unitId === u.id), settings) }));
+        const done = costs.filter(c => c.status === 'done');
+        const scrapped = costs.filter(c => c.status === 'scrapped');
+        const total = (rows) => rows.reduce((sum, c) => sum + c.cost.total, 0);
+        // Yaroqsiz donaga umumiy xarajat ulushi yozilmaydi, faqat unga ketgan material, mehnat va elektr
+        const scrapLoss = scrapped.reduce((sum, c) => sum + c.cost.total - c.cost.overhead, 0);
+        res.json({
+            month, done: done.length, scrapped: scrapped.length,
+            scrapRate: costs.length ? (scrapped.length / costs.length) * 100 : 0,
+            avgHours: done.length ? done.reduce((sum, c) => sum + c.cost.hours, 0) / done.length : 0,
+            avgCost: done.length ? total(done) / done.length : 0,
+            scrapLoss,
+            avgCostWithScrap: done.length ? (total(done) + scrapLoss) / done.length : 0
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.get('/api/production/units/:id', authenticate, async (req, res) => {
     try {
         const unit = await dbGet('SELECT * FROM production_units WHERE id = ? OR serial = ?', [req.params.id, req.params.id]);
         if (!unit) return res.status(404).json({ error: 'Unit not found' });
         const log = await dbAll('SELECT * FROM production_stage_log WHERE unitId = ? ORDER BY createdAt, rowid', [unit.id]);
-        res.json({ ...formatUnit(unit), log });
+        if (!canSeeCost(req.user)) {
+            return res.json({ ...formatUnit(unit), log: log.map(({ laborCost, energyCost, ...entry }) => entry) });
+        }
+        const settings = await getSettingsObject();
+        res.json({ ...formatUnit(unit), log, cost: { actual: actualCost(unit, log, settings), planned: await plannedCost(unit, settings) } });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1233,9 +1327,10 @@ app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
     try {
         const { result, employeeId, defectReason, note } = req.body;
         const stage = Number(req.body.stage);
-        const hours = req.body.hours === undefined || req.body.hours === null || req.body.hours === '' ? null : Number(req.body.hours);
+        const hours = req.body.hours === undefined || req.body.hours === null || req.body.hours === '' ? NaN : Number(req.body.hours);
         if (!['pass', 'rework', 'scrap'].includes(result)) return res.status(400).json({ error: "Natija: pass, rework yoki scrap bo'lishi kerak" });
-        if (hours !== null && !(hours >= 0)) return res.status(400).json({ error: "Soat manfiy bo'lmagan son bo'lishi kerak" });
+        // Soatsiz yozuv tannarxni kamaytirib ko'rsatadi, shuning uchun majburiy
+        if (!Number.isFinite(hours) || hours < 0) return res.status(400).json({ error: 'Sarflangan soatni kiriting' });
         if (result !== 'pass' && !(defectReason || '').trim()) return res.status(400).json({ error: 'Brak sababini yozing' });
         const employee = await dbGet('SELECT * FROM employees WHERE id = ? AND cancelledAt IS NULL', [employeeId]);
         if (!employee) return res.status(400).json({ error: 'Bajaruvchi xodimni tanlang' });
@@ -1249,11 +1344,13 @@ app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
         // Shart so'rovning o'zida: bosqichni sakrab o'tib yoki ikki marta yopib bo'lmaydi
         const createdAt = new Date().toISOString();
         const finished = result === 'pass' && isLast;
+        const settings = await getSettingsObject();
         const status = finished ? 'done' : (result === 'scrap' ? 'scrapped' : 'in_progress');
         const moved = await dbRun(
-            `UPDATE production_units SET status = ?, currentStage = ?, completedAt = ?
+            `UPDATE production_units SET status = ?, currentStage = ?, completedAt = ?, overheadShare = ?
              WHERE id = ? AND status = 'in_progress' AND currentStage = ? AND cancelledAt IS NULL`,
-            [status, result === 'pass' && !isLast ? stage + 1 : stage, status === 'in_progress' ? null : createdAt, unit.id, stage]
+            [status, result === 'pass' && !isLast ? stage + 1 : stage, status === 'in_progress' ? null : createdAt,
+                status === 'in_progress' ? null : parseFloat(settings.unitOverhead) || 0, unit.id, stage]
         );
         if (moved.changes === 0) {
             return res.status(409).json({ error: unit.status === 'in_progress'
@@ -1262,10 +1359,12 @@ app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
         }
 
         const logEntry = { id: randomUUID(), unitId: unit.id, stage, result, employeeId: employee.id, employeeName: employee.name,
-            hours, defectReason: result === 'pass' ? '' : defectReason.trim(), note: note || '', recordedBy: req.user.username || '', createdAt };
+            hours, defectReason: result === 'pass' ? '' : defectReason.trim(), note: note || '', recordedBy: req.user.username || '', createdAt,
+            laborCost: hours * hourlyRate(employee.salary, settings), energyCost: energyCostOf(stage, hours, settings) };
         await dbRun(
-            `INSERT INTO production_stage_log (id, unitId, stage, result, employeeId, employeeName, hours, defectReason, note, recordedBy, createdAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, Object.values(logEntry));
+            `INSERT INTO production_stage_log (id, unitId, stage, result, employeeId, employeeName, hours, defectReason, note, recordedBy, createdAt, laborCost, energyCost)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, Object.values(logEntry));
+        if (!canSeeCost(req.user)) { delete logEntry.laborCost; delete logEntry.energyCost; }
 
         if (finished) {
             // Hisobotlar production_orders'dan o'qiydi - tayyor dona u yerda 1 donalik buyurtma bo'lib ko'rinadi
@@ -1515,6 +1614,106 @@ app.get('/api/activity-log', authenticate, async (req, res) => {
         const rows = await dbAll('SELECT * FROM activity_log ORDER BY createdAt DESC LIMIT ?', [limit]);
         res.json(rows);
     } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ==================== BACKUP & RESTORE ====================
+// Zaxira - jadvallarning to'liq nusxasi (bekor qilinganlari bilan). Tiklash yozuvlarni qayta "sotmaydi"
+// yoki "ishlab chiqarmaydi": qatorlar o'z ID'si bilan qanday bo'lsa shunday qaytadi.
+
+// Fayldagi nom -> jadval. Eski (2026-12 gacha) zaxira fayllari ham shu nomlarni ishlatadi.
+const BACKUP_TABLES = {
+    clients: 'clients', suppliers: 'suppliers', products: 'products', employees: 'employees',
+    transactions: 'transactions', invoices: 'invoices', payrollRecords: 'payroll_records',
+    productionRecipes: 'production_recipes', productionOrders: 'production_orders',
+    productionUnits: 'production_units', productionStageLog: 'production_stage_log',
+    inventoryMovements: 'inventory_movements', documents: 'documents',
+    currencies: 'currencies', exchangeRates: 'exchange_rates'
+};
+const UNIQUE_COLUMNS = { invoices: 'number', production_units: 'serial' };
+
+app.get('/api/backup', authenticate, async (req, res) => {
+    try {
+        const data = { version: 2, exportedAt: new Date().toISOString() };
+        for (const [key, table] of Object.entries(BACKUP_TABLES)) data[key] = await dbAll(`SELECT * FROM ${table}`);
+        data.settings = {};
+        (await dbAll('SELECT key, value FROM settings')).forEach(r => { data.settings[r.key] = r.value; });
+        res.json(data);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+const normalizeBackupRow = (table, source, now) => {
+    const row = { ...source };
+    if (table === 'currencies') return row;
+    if (table === 'exchange_rates') { delete row.id; return row; }
+    row.id = String(row.id || randomUUID());
+    row.createdAt = row.createdAt || now;
+    if ('date' in row || ['transactions', 'invoices', 'production_orders'].includes(table)) row.date = row.date || row.createdAt;
+    if (table === 'invoices' && row.lines === undefined) row.lines = row.lineItems || [];
+    if (table === 'transactions' && !row.debitAccount) Object.assign(row, resolveAccounts(row.type, row.category));
+    if (table === 'products') row.stock = row.stock || 0;
+    return row;
+};
+
+app.post('/api/backup/restore', authenticate, requireRole('admin'), async (req, res) => {
+    const data = req.body || {};
+    const keys = Object.keys(BACKUP_TABLES).filter(k => Array.isArray(data[k]));
+    if (!keys.some(k => data[k].length > 0 && CANCELLABLE_TABLES.includes(BACKUP_TABLES[k]))) {
+        return res.status(400).json({ error: 'Bu fayl zaxira nusxaga o\'xshamaydi' });
+    }
+
+    // Alohida ulanish: tranzaksiyaga boshqa foydalanuvchilarning parallel so'rovlari aralashmaydi
+    const conn = new sqlite3.Database(DB_FILE);
+    conn.configure('busyTimeout', 10000);
+    const run = (sql, params = []) => new Promise((resolve, reject) => conn.run(sql, params, (err) => (err ? reject(err) : resolve())));
+    const all = (sql) => new Promise((resolve, reject) => conn.all(sql, (err, rows) => (err ? reject(err) : resolve(rows))));
+    try {
+        await run('BEGIN IMMEDIATE');
+        try {
+            const now = new Date().toISOString();
+            const restored = {};
+            // Faylda yo'q joriy yozuvlar o'chirilmaydi, bekor qilinadi
+            for (const table of CANCELLABLE_TABLES) {
+                await run(`UPDATE ${table} SET cancelledAt = ?, cancelledBy = ? WHERE cancelledAt IS NULL`, [now, req.user.username || '']);
+            }
+            for (const key of keys) {
+                const table = BACKUP_TABLES[key];
+                const columns = (await all(`PRAGMA table_info(${table})`)).map(c => c.name);
+                const pk = table === 'currencies' ? 'code' : 'id';
+                if (table === 'exchange_rates' && data[key].length) await run('DELETE FROM exchange_rates');
+                for (const source of data[key]) {
+                    const row = normalizeBackupRow(table, source, now);
+                    // Faylda bo'lmagan ustunlar ham tozalanadi, xususan cancelledAt
+                    const used = columns.filter(c => c in row || c === 'cancelledAt' || c === 'cancelledBy');
+                    const values = used.map(c => {
+                        const v = row[c] === undefined ? null : row[c];
+                        return v !== null && typeof v === 'object' ? JSON.stringify(v) : v;
+                    });
+                    const unique = UNIQUE_COLUMNS[table];
+                    if (unique && row[unique]) {
+                        // Shu raqamli boshqa yozuv (endi bekor qilingan) raqamni band qilib turmasin
+                        await run(`UPDATE ${table} SET ${unique} = ${unique} || ' (bekor ' || substr(id, 1, 8) || ')' WHERE ${unique} = ? AND id != ?`, [row[unique], row.id]);
+                    }
+                    const updates = used.filter(c => c !== pk).map(c => `"${c}" = excluded."${c}"`).join(', ');
+                    const conflict = table === 'exchange_rates' ? '' : ` ON CONFLICT("${pk}") DO UPDATE SET ${updates}`;
+                    await run(`INSERT INTO ${table} (${used.map(c => `"${c}"`).join(', ')}) VALUES (${used.map(() => '?').join(', ')})${conflict}`, values);
+                }
+                restored[key] = data[key].length;
+            }
+            for (const [key, value] of Object.entries({ ...(data.settings || {}), ...(data.companyInfo || {}) })) {
+                if (value === null || typeof value === 'object') continue;
+                await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, String(value)]);
+            }
+            await run('COMMIT');
+            res.json({ message: 'Restored', restored });
+        } catch (err) {
+            await run('ROLLBACK');
+            throw err;
+        }
+    } catch (err) {
+        res.status(400).json({ error: `Tiklab bo'lmadi, hech narsa o'zgarmadi: ${err.message}` });
+    } finally {
+        conn.close();
+    }
 });
 
 // ==================== ERROR HANDLING ====================

@@ -469,6 +469,7 @@ class AccountingApp {
         // Production actions
         document.getElementById('productionForm').addEventListener('submit', (e) => this.handleAddProductionOrder(e));
         document.getElementById('unitForm').addEventListener('submit', (e) => this.handleAddUnits(e));
+        document.getElementById('unitMonth').addEventListener('change', () => this.loadUnitSummary());
         document.getElementById('unitSearch').addEventListener('input', () => this.renderUnits());
         document.getElementById('unitStatusFilter').addEventListener('change', () => this.renderUnits());
         document.getElementById('stageForm').addEventListener('submit', (e) => this.handleStageSubmit(e));
@@ -1636,6 +1637,7 @@ class AccountingApp {
         await this.updateProductionCostPreview();
         document.getElementById('unitForm').reset();
         document.getElementById('unitDate').value = today;
+        document.getElementById('unitMonth').value ||= today.slice(0, 7);
         await this.loadUnits();
     }
 
@@ -1648,6 +1650,36 @@ class AccountingApp {
         this.stages = stages;
         this.unitProductNames = new Map(products.map(p => [p.id, p.name]));
         this.renderUnits();
+        await this.loadUnitSummary();
+    }
+
+    // Tannarx faqat menejer va administratorga ko'rinadi (server ham boshqalarga bermaydi)
+    async loadUnitSummary() {
+        const section = document.getElementById('unitSummarySection');
+        const month = document.getElementById('unitMonth').value;
+        section.style.display = this.canDelete() ? '' : 'none';
+        if (!this.canDelete() || !month) return;
+        const s = await api.getProductionSummary(month);
+        const money = (v) => `${this.formatNumber(v)} so'm`;
+        document.getElementById('unitSummary').innerHTML = `
+            <p><strong>Tayyor:</strong> ${s.done} dona</p>
+            <p><strong>Yaroqsiz:</strong> ${s.scrapped} dona (${s.scrapRate.toFixed(1)}%), yo'qotish ${money(s.scrapLoss)}</p>
+            <p><strong>O'rtacha mehnat:</strong> ${s.avgHours.toFixed(1)} soat (norma ${this.stages.reduce((t, x) => t + x.normHours, 0)})</p>
+            <p><strong>Bir dona o'rtacha tannarxi:</strong> ${money(s.avgCost)}</p>
+            ${s.scrapLoss > 0 && s.done > 0 ? `<p><strong>Yaroqsiz donalar yo'qotishi bilan:</strong> ${money(s.avgCostWithScrap)}</p>` : ''}`;
+    }
+
+    renderUnitCost(cost) {
+        const section = document.getElementById('unitCostSection');
+        section.style.display = cost ? '' : 'none';
+        if (!cost) return;
+        const rows = [['Material', 'material'], ['Ish haqi (ijtimoiy soliq bilan)', 'labor'], ['Elektr', 'energy'],
+            ['Brak (qayta ishlash)', 'defect'], ['Umumiy xarajat ulushi', 'overhead'], ['Jami', 'total']];
+        const fmt = (v) => this.formatNumber(v);
+        document.getElementById('unitCostBody').innerHTML = rows.map(([label, key]) => {
+            const cell = (v) => (key === 'total' ? `<strong>${v}</strong>` : v);
+            return `<tr><td>${cell(label)}</td><td>${cell(fmt(cost.planned[key]))}</td><td>${cell(fmt(cost.actual[key]))}</td></tr>`;
+        }).join('') + `<tr><td>Soat</td><td>${cost.planned.hours}</td><td>${Math.round(cost.actual.hours * 100) / 100}</td></tr>`;
     }
 
     renderUnits() {
@@ -1726,6 +1758,8 @@ class AccountingApp {
                 employees.map(emp => `<option value="${emp.id}">${esc(emp.name)}${emp.position ? ` (${esc(emp.position)})` : ''}</option>`).join('');
             this.toggleDefectField();
         }
+
+        this.renderUnitCost(unit.cost);
 
         const results = { pass: '✅ Bajarildi', rework: '🔁 Brak', scrap: '❌ Yaroqsiz' };
         document.getElementById('unitLogBody').innerHTML = unit.log.length === 0
@@ -2975,6 +3009,9 @@ class AccountingApp {
         document.getElementById('taxSSV').value = settings.taxSSV;
         document.getElementById('taxNDFL').value = settings.taxNDFL;
         document.getElementById('productionMarkup').value = settings.productionMarkup ?? 20;
+        document.getElementById('electricityPrice').value = settings.electricityPrice ?? 0;
+        document.getElementById('monthlyHours').value = settings.monthlyHours ?? 160;
+        document.getElementById('unitOverhead').value = settings.unitOverhead ?? 0;
         document.getElementById('autoCalculateTax').checked = settings.autoCalculateTax;
         document.getElementById('notifications').checked = settings.notifications;
         document.getElementById('showCurrencySymbol').checked = settings.showCurrencySymbol !== false;
@@ -3007,6 +3044,9 @@ class AccountingApp {
             taxSSV: parseFloat(document.getElementById('taxSSV').value),
             taxNDFL: parseFloat(document.getElementById('taxNDFL').value),
             productionMarkup: parseFloat(document.getElementById('productionMarkup').value) || 0,
+            electricityPrice: parseFloat(document.getElementById('electricityPrice').value) || 0,
+            monthlyHours: parseFloat(document.getElementById('monthlyHours').value) || 160,
+            unitOverhead: parseFloat(document.getElementById('unitOverhead').value) || 0,
             autoCalculateTax: document.getElementById('autoCalculateTax').checked,
             notifications: document.getElementById('notifications').checked,
             defaultCurrency: document.getElementById('defaultCurrency')?.value || 'UZS',
@@ -3025,18 +3065,7 @@ class AccountingApp {
 
     // BACKUP & RESTORE
     async backupData() {
-        const [clients, suppliers, products, transactions, invoices, employees, payrollRecords,
-            productionRecipes, productionOrders, documents, companyInfo, settings, currencies] = await Promise.all([
-            api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-            api.getEmployees(), api.getPayroll(), api.getProductionRecipes(), api.getProductionOrders(),
-            api.getDocuments(), api.getCompanyInfo(), api.getSettings(), api.getCurrencies()
-        ]);
-
-        const data = {
-            clients, suppliers, products, transactions, invoices, employees, payrollRecords,
-            productionRecipes, productionOrders, documents, companyInfo, settings, currencies,
-            exportedAt: new Date().toISOString()
-        };
+        const data = await api.getBackup();
 
         const fileName = `Backup_${new Date().toISOString().split('T')[0]}.json`;
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -3059,7 +3088,7 @@ class AccountingApp {
             e.target.value = '';
             return;
         }
-        if (!(await this.confirmDialog('Fayldagi ma\'lumotlar joriy serverdagi mavjud ma\'lumotlarga QO\'SHILADI (o\'rnini bosmaydi). Davom etilsinmi?'))) {
+        if (!(await this.confirmDialog('DIQQAT: hamma ma\'lumot fayldagi holatga qaytadi. Faylda yo\'q yozuvlar "bekor qilingan" deb belgilanadi. Hozirgi holatning zaxirasi avval avtomatik yuklab olinadi. Davom etilsinmi?'))) {
             e.target.value = '';
             return;
         }
@@ -3069,67 +3098,9 @@ class AccountingApp {
             try {
                 const data = JSON.parse(event.target.result);
 
-                // Eski ID -> yangi (server) ID moslashtiruvchi lug'atlar
-                const productIdMap = new Map();
-                const clientIdMap = new Map();
-                const supplierIdMap = new Map();
-                const employeeIdMap = new Map();
-
-                for (const p of data.products || []) {
-                    const { id: oldId, ...rest } = p;
-                    const created = await api.addProduct(rest);
-                    productIdMap.set(oldId, created.id);
-                    // addProduct har doim stock=0 bilan yaratadi - zahirani zaxiradagi holatga moslashtiramiz
-                    if (p.stock) {
-                        await api.addInventoryMovement({ productId: created.id, type: 'adjust', quantity: p.stock, description: 'Backup\'dan tiklandi' });
-                    }
-                }
-                for (const c of data.clients || []) {
-                    const { id: oldId, ...rest } = c;
-                    const created = await api.addClient(rest);
-                    clientIdMap.set(oldId, created.id);
-                }
-                for (const s of data.suppliers || []) {
-                    const { id: oldId, ...rest } = s;
-                    const created = await api.addSupplier(rest);
-                    supplierIdMap.set(oldId, created.id);
-                }
-                for (const emp of data.employees || []) {
-                    const { id: oldId, ...rest } = emp;
-                    const created = await api.addEmployee(rest);
-                    employeeIdMap.set(oldId, created.id);
-                }
-                for (const t of data.transactions || []) {
-                    await api.addTransaction({
-                        date: t.date, type: t.type, category: t.category, description: t.description,
-                        amount: t.amount, currency: t.currency,
-                        clientId: clientIdMap.get(t.clientId) || '', supplierId: supplierIdMap.get(t.supplierId) || ''
-                    });
-                }
-                for (const inv of data.invoices || []) {
-                    const lineItems = (inv.lineItems || []).map(li => ({ ...li, productId: productIdMap.get(li.productId) || li.productId }));
-                    // Raqam berilmaydi - additiv restore bir xil invoice raqamini takrorlamasligi kerak (server o'zi yangi raqam beradi)
-                    await api.addInvoice({
-                        date: inv.date, description: inv.description, currency: inv.currency,
-                        clientId: clientIdMap.get(inv.clientId) || '', lineItems
-                    });
-                }
-                for (const rec of data.productionRecipes || []) {
-                    const materials = (rec.materials || []).map(m => ({ ...m, productId: productIdMap.get(m.productId) || m.productId }));
-                    await api.addProductionRecipe({ name: rec.name, finishedProductId: productIdMap.get(rec.finishedProductId) || rec.finishedProductId, materials });
-                }
-                for (const order of data.productionOrders || []) {
-                    const materials = (order.materials || []).map(m => ({ ...m, productId: productIdMap.get(m.productId) || m.productId }));
-                    await api.addProductionOrder({
-                        finishedProductId: productIdMap.get(order.finishedProductId) || order.finishedProductId,
-                        producedQuantity: order.producedQuantity, materials, date: order.date, description: order.description
-                    });
-                }
-                for (const doc of data.documents || []) {
-                    await api.addDocument({ type: doc.type, number: doc.number, date: doc.date, clientId: clientIdMap.get(doc.clientId) || '', html: doc.html });
-                }
-                if (data.companyInfo) await api.updateCompanyInfo(data.companyInfo);
-                if (data.settings) await api.updateSettings(data.settings);
+                // Tiklashdan oldingi holat yuklab qo'yiladi - noto'g'ri fayl tanlansa qaytish mumkin
+                await this.backupData();
+                await api.restoreBackup(data);
 
                 this.showMessage('Ma\'lumotlar muvaffaqiyatli qaytarildi. Sahifa yangilanadi...', 'success');
                 setTimeout(() => window.location.reload(), 1200);

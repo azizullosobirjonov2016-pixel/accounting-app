@@ -127,6 +127,7 @@ class APIClient {
     getProductionUnit(idOrSerial) { return this.request('GET', `/production/units/${encodeURIComponent(idOrSerial)}`); }
     addProductionUnits(batch) { return this.request('POST', '/production/units', batch); }
     recordProductionStage(id, entry) { return this.request('POST', `/production/units/${id}/stage`, entry); }
+    getProductionSummary(month) { return this.request('GET', `/production/summary?month=${month}`); }
     deleteProductionUnit(id) { return this.request('DELETE', `/production/units/${id}`); }
 
     // ==================== EMPLOYEES ====================
@@ -157,6 +158,11 @@ class APIClient {
     addDocument(doc) { return this.request('POST', '/documents', doc); }
     updateDocumentStatus(id, status) { return this.request('PUT', `/documents/${id}/status`, { status }); }
     deleteDocument(id) { return this.request('DELETE', `/documents/${id}`); }
+
+    // ==================== BACKUP & RESTORE ====================
+
+    getBackup() { return this.request('GET', '/backup'); }
+    restoreBackup(data) { return this.request('POST', '/backup/restore', data); }
 
     // ==================== STATISTICS ====================
 
