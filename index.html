@@ -222,7 +222,7 @@
                             </div>
                             <div>
                                 <label>Minimal Zahira:</label>
-                                <input type="number" id="minStock" min="0" value="10">
+                                <input type="number" id="minStock" min="0" step="any" value="10">
                             </div>
                             <div>
                                 <label>Valyuta (narx):</label>
@@ -259,7 +259,7 @@
                             </div>
                             <div>
                                 <label for="movementQuantity">Miqdor:</label>
-                                <input type="number" id="movementQuantity" min="1" required>
+                                <input type="number" id="movementQuantity" min="0" step="any" required>
                             </div>
                             <div id="movementUnitCostGroup">
                                 <label for="movementUnitCost">Birlik narxi (ixtiyoriy — o'rtacha o'lchangan tannarxni qayta hisoblaydi):</label>
@@ -737,7 +737,7 @@
                     </div>
                     <div>
                         <label>Soni:</label>
-                        <input type="number" id="productionQuantity" min="1" value="1" required>
+                        <input type="number" id="productionQuantity" min="0" step="any" value="1" required>
                     </div>
                     <div>
                         <label>Tavsifi:</label>

@@ -9,7 +9,7 @@
 | TASK-3 | api-client.js | ✅ Tugallandi | 🔴 HIGH | 100% |
 | TASK-4 | app.js Server Mode | ✅ Tugallandi | 🔴 HIGH | 100% |
 | TASK-5 | Password Encryption | ✅ Tugallandi | 🟡 MEDIUM | 100% |
-| TASK-6 | Error Handling | 🟡 Chala | 🟡 MEDIUM | 60% |
+| TASK-6 | Error Handling | 🟡 Chala | 🟡 MEDIUM | 70% |
 | TASK-7 | RBAC | ✅ Tugallandi | 🟡 MEDIUM | 90% |
 | TASK-8 | .env Config | 🟡 Chala | 🟡 MEDIUM | 50% |
 | TASK-9 | Settings UI | ✅ Tugallandi | 🟡 MEDIUM | 90% |
@@ -198,6 +198,13 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - `js/app.js`: 3000+ qatorning deyarli barchasi asinxron `api.*` chaqiruvlariga o'tkazildi, `js/storage.js` butunlay o'chirildi
 - Ko'p-foydalanuvchili (bir vaqtda ikki sessiya bir xil ma'lumotni ko'radi) Playwright orqali tasdiqlandi
 - Zaxira olish/qaytarish (backup/restore) ID moslashtirish bilan qayta yozildi
+
+## 🔄 2026-12-23 yangilanishi: ombor va o'chirish qoidalari
+
+- Yozuvlar bazadan o'chirilmaydi: `DELETE` endpointlari `cancelledAt`/`cancelledBy` belgisini qo'yadi, ro'yxat va statistika ularni ko'rsatmaydi (`?includeCancelled=true` bilan ko'rish mumkin)
+- Faktura bekor qilinganda ombor qoldig'i qaytadi, daromad va COGS provodkalari ham bekor bo'ladi
+- Kasr miqdorlar (2.6 t) butunligicha saqlanadi
+- Qoldiqdan ortiq chiqim va sotilib ketgan mahsulotning ishlab chiqarish buyurtmasini bekor qilish 400 xato qaytaradi
 
 ## 📞 Support
 

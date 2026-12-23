@@ -52,6 +52,34 @@ const addColumnIfNotExists = (table, columnName, columnDef) => {
     });
 };
 
+const CANCELLABLE_TABLES = ['clients', 'suppliers', 'products', 'transactions', 'invoices',
+    'production_recipes', 'production_orders', 'employees', 'payroll_records', 'documents'];
+
+// Kasr miqdorlarda 0.1 + 0.2 = 0.30000000000000004 kabi qoldiqlarni yo'qotadi
+const roundQty = (n) => Math.round(n * 1e6) / 1e6;
+
+// Ro'yxatlar bekor qilingan yozuvlarni ko'rsatmaydi; ?includeCancelled=true ularni ham qaytaradi
+const activeOnly = (req) => (req.query.includeCancelled === 'true' ? '' : 'WHERE cancelledAt IS NULL');
+
+// Yozuvni bekor qiladi. 'cancelled' faqat birinchi marta qaytadi - qoldiq/provodka faqat shunda
+// tiklanadi, takroriy so'rov ularni ikkinchi marta o'zgartirmaydi.
+const cancelRecord = async (table, id, user) => {
+    const result = await dbRun(
+        `UPDATE ${table} SET cancelledAt = ?, cancelledBy = ? WHERE id = ? AND cancelledAt IS NULL`,
+        [new Date().toISOString(), user.username || user.userId || '', id]
+    );
+    if (result.changes > 0) return 'cancelled';
+    return (await dbGet(`SELECT id FROM ${table} WHERE id = ?`, [id])) ? 'already' : 'missing';
+};
+
+const cancelHandler = (table, label) => async (req, res) => {
+    try {
+        const outcome = await cancelRecord(table, req.params.id, req.user);
+        if (outcome === 'missing') return res.status(404).json({ error: `${label} not found` });
+        res.json({ message: `${label} cancelled` });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+};
+
 // Initialize database schema
 const initializeDatabase = () => {
     db.serialize(() => {
@@ -255,6 +283,13 @@ const initializeDatabase = () => {
         addColumnIfNotExists('transactions', 'creditAccount', 'creditAccount TEXT');
         addColumnIfNotExists('production_orders', 'overheadCost', 'overheadCost REAL DEFAULT 0');
 
+        // Yozuv o'chirilmaydi, bekor qilinadi: kim va qachon bekor qilgani saqlanadi
+        CANCELLABLE_TABLES.forEach(table => {
+            addColumnIfNotExists(table, 'cancelledAt', 'cancelledAt TEXT');
+            addColumnIfNotExists(table, 'cancelledBy', 'cancelledBy TEXT');
+        });
+        addColumnIfNotExists('transactions', 'invoiceId', 'invoiceId TEXT');
+
         console.log('Database schema initialized');
     });
 };
@@ -364,7 +399,7 @@ const ACTIVITY_ENTITY_LABELS = {
     documents: 'Hujjat', users: 'Foydalanuvchi'
 };
 
-const ACTIVITY_ACTION_WORDS = { POST: "qo'shildi", PUT: 'yangilandi', DELETE: "o'chirildi" };
+const ACTIVITY_ACTION_WORDS = { POST: "qo'shildi", PUT: 'yangilandi', DELETE: 'bekor qilindi' };
 
 function describeActivity(req, resBody) {
     const cleanPath = req.path.replace(/^\/api\//, '');
@@ -488,13 +523,13 @@ app.get('/api/auth/me', authenticate, async (req, res) => {
 // ==================== CLIENTS ====================
 
 app.get('/api/clients', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM clients ORDER BY name')); }
+    try { res.json(await dbAll(`SELECT * FROM clients ${activeOnly(req)} ORDER BY name`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/clients/:id', authenticate, async (req, res) => {
     try {
-        const row = await dbGet('SELECT * FROM clients WHERE id = ?', [req.params.id]);
+        const row = await dbGet('SELECT * FROM clients WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         if (!row) return res.status(404).json({ error: 'Client not found' });
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -522,23 +557,18 @@ app.put('/api/clients/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/clients/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM clients WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Client deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/clients/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('clients', 'Client'));
 
 // ==================== SUPPLIERS ====================
 
 app.get('/api/suppliers', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM suppliers ORDER BY name')); }
+    try { res.json(await dbAll(`SELECT * FROM suppliers ${activeOnly(req)} ORDER BY name`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/suppliers/:id', authenticate, async (req, res) => {
     try {
-        const row = await dbGet('SELECT * FROM suppliers WHERE id = ?', [req.params.id]);
+        const row = await dbGet('SELECT * FROM suppliers WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         if (!row) return res.status(404).json({ error: 'Supplier not found' });
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -566,23 +596,18 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/suppliers/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM suppliers WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Supplier deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/suppliers/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('suppliers', 'Supplier'));
 
 // ==================== PRODUCTS ====================
 
 app.get('/api/products', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM products ORDER BY name')); }
+    try { res.json(await dbAll(`SELECT * FROM products ${activeOnly(req)} ORDER BY name`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/products/:id', authenticate, async (req, res) => {
     try {
-        const row = await dbGet('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const row = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         if (!row) return res.status(404).json({ error: 'Product not found' });
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -611,17 +636,12 @@ app.put('/api/products/:id', authenticate, async (req, res) => {
             `UPDATE products SET name = ?, category = ?, unit = ?, purchasePrice = ?, sellingPrice = ?, minStock = ?, default_currency = ? WHERE id = ?`,
             [name, category || '', unit || 'dona', purchasePrice || 0, sellingPrice || 0, minStock || 0, default_currency || BASE_CURRENCY, req.params.id]
         );
-        const row = await dbGet('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const row = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/products/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM products WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Product deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/products/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('products', 'Product'));
 
 // ==================== INVENTORY MOVEMENTS ====================
 
@@ -642,13 +662,17 @@ app.get('/api/inventory-movements', authenticate, async (req, res) => {
 app.post('/api/inventory-movements', authenticate, async (req, res) => {
     try {
         const { productId, type, quantity, date, description, unitCost } = req.body;
-        if (!productId || !type || quantity === undefined || isNaN(parseInt(quantity, 10))) {
+        if (!productId || !type || quantity === undefined || quantity === null || quantity === '') {
             return res.status(400).json({ error: 'productId, type and quantity are required' });
         }
-        const product = await dbGet('SELECT * FROM products WHERE id = ?', [productId]);
+        // Kasr miqdor (kg, t, m) butunligicha saqlanadi. 'adjust' uchun 0 ham to'g'ri qiymat.
+        const qty = Number(quantity);
+        if (!Number.isFinite(qty) || qty < 0 || (qty === 0 && type !== 'adjust')) {
+            return res.status(400).json({ error: "Miqdor musbat son bo'lishi kerak" });
+        }
+        const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [productId]);
         if (!product) return res.status(404).json({ error: 'Product not found' });
 
-        const qty = parseInt(quantity, 10);
         let signedQuantity = 0;
         let newStock = null;
 
@@ -657,7 +681,7 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
             await dbRun('UPDATE products SET stock = ? WHERE id = ?', [newStock, productId]);
         } else if (type === 'in') {
             signedQuantity = qty;
-            const updatedStock = (product.stock || 0) + signedQuantity;
+            const updatedStock = roundQty((product.stock || 0) + signedQuantity);
             const incomingCost = unitCost !== undefined && unitCost !== null && unitCost !== '' && !isNaN(parseFloat(unitCost))
                 ? parseFloat(unitCost) : null;
             if (incomingCost !== null) {
@@ -671,8 +695,14 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
             }
         } else {
             signedQuantity = -qty;
-            const updatedStock = Math.max(0, (product.stock || 0) + signedQuantity);
-            await dbRun('UPDATE products SET stock = ? WHERE id = ?', [updatedStock, productId]);
+            // Tekshiruv va ayirish bitta so'rovda - bir vaqtdagi ikki chiqim ham qoldiqni manfiy qila olmaydi
+            const result = await dbRun(
+                'UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ? AND ROUND(stock - ?, 6) >= 0',
+                [qty, productId, qty]
+            );
+            if (result.changes === 0) {
+                return res.status(400).json({ error: `"${product.name}" qoldig'i yetarli emas. Mavjud: ${product.stock || 0} ${product.unit || ''}`.trim() });
+            }
         }
 
         const id = randomUUID();
@@ -681,7 +711,7 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
             'INSERT INTO inventory_movements (id, productId, type, quantity, newStock, date, description, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
             [id, productId, type, signedQuantity, newStock, date || createdAt, description || '', createdAt]
         );
-        const updatedProduct = await dbGet('SELECT * FROM products WHERE id = ?', [productId]);
+        const updatedProduct = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [productId]);
         res.json({ movement: { id, productId, type, quantity: signedQuantity, newStock, date, description }, product: updatedProduct });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -745,7 +775,7 @@ app.post('/api/exchange-rates', authenticate, requireRole('admin', 'manager'), (
 // ==================== TRANSACTIONS ====================
 
 app.get('/api/transactions', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM transactions ORDER BY date DESC')); }
+    try { res.json(await dbAll(`SELECT * FROM transactions ${activeOnly(req)} ORDER BY date DESC`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -757,7 +787,7 @@ app.get('/api/transactions/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, type, category, description, amount, status, currency, rate, rateDate, debitAccount, creditAccount }) => {
+const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, rateDate, debitAccount, creditAccount }) => {
     const usedCurrency = currency || BASE_CURRENCY;
     const createdAt = new Date().toISOString();
     let appliedRate = 1;
@@ -784,9 +814,9 @@ const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, 
     const id = randomUUID();
     const amountBase = amount * appliedRate;
     await dbRun(
-        `INSERT INTO transactions (id, date, clientId, supplierId, payrollRecordId, type, category, description, amount, status, currency, rate, amount_base, rate_date, debitAccount, creditAccount, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, date || createdAt, clientId || '', supplierId || '', payrollRecordId || '', type, category || '', description || '', amount, status || 'completed', usedCurrency, appliedRate, amountBase, appliedRateDate, finalDebitAccount, finalCreditAccount, createdAt]
+        `INSERT INTO transactions (id, date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, amount_base, rate_date, debitAccount, creditAccount, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, date || createdAt, clientId || '', supplierId || '', payrollRecordId || '', invoiceId || '', type, category || '', description || '', amount, status || 'completed', usedCurrency, appliedRate, amountBase, appliedRateDate, finalDebitAccount, finalCreditAccount, createdAt]
     );
     return { id, date, clientId, supplierId, payrollRecordId, type, category, description, amount, status, currency: usedCurrency, rate: appliedRate, amount_base: amountBase, rate_date: appliedRateDate, debitAccount: finalDebitAccount, creditAccount: finalCreditAccount, createdAt };
 };
@@ -802,18 +832,13 @@ app.post('/api/transactions', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/transactions/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM transactions WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Transaction deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/transactions/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('transactions', 'Transaction'));
 
 // ==================== INVOICES (Savdo hujjatlari) ====================
 
 app.get('/api/invoices', authenticate, async (req, res) => {
     try {
-        const rows = await dbAll('SELECT * FROM invoices ORDER BY date DESC');
+        const rows = await dbAll(`SELECT * FROM invoices ${activeOnly(req)} ORDER BY date DESC`);
         res.json(rows.map(r => ({ ...r, lineItems: JSON.parse(r.lines || '[]') })));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -841,7 +866,7 @@ app.post('/api/invoices', authenticate, async (req, res) => {
             if (!item.productId || !item.quantity || item.quantity <= 0 || item.price === undefined || item.price < 0) {
                 return res.status(400).json({ error: 'Each line item needs productId, quantity > 0 and price >= 0' });
             }
-            const product = await dbGet('SELECT * FROM products WHERE id = ?', [item.productId]);
+            const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
             if (!product) return res.status(400).json({ error: `Product not found: ${item.productId}` });
             if (product.stock < item.quantity) {
                 return res.status(400).json({ error: `Not enough stock for "${product.name}". Available: ${product.stock}` });
@@ -868,11 +893,11 @@ app.post('/api/invoices', authenticate, async (req, res) => {
         );
 
         for (const item of lineItems) {
-            await dbRun('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.productId]);
+            await dbRun('UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ?', [item.quantity, item.productId]);
         }
 
         const transaction = await insertTransaction({
-            date: date || createdAt, clientId, type: 'income', category: 'sales',
+            date: date || createdAt, clientId, invoiceId: id, type: 'income', category: 'sales',
             description: `Invoice ${invoiceNumber}: ${description || ''}`, amount: total, currency
         });
 
@@ -881,7 +906,7 @@ app.post('/api/invoices', authenticate, async (req, res) => {
         let cogsTransaction = null;
         if (cogsTotal > 0) {
             cogsTransaction = await insertTransaction({
-                date: date || createdAt, type: 'expense', category: 'cogs',
+                date: date || createdAt, invoiceId: id, type: 'expense', category: 'cogs',
                 description: `Sotilgan mahsulot tannarxi (COGS): ${invoiceNumber}`, amount: cogsTotal
             });
         }
@@ -892,8 +917,23 @@ app.post('/api/invoices', authenticate, async (req, res) => {
 
 app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
     try {
-        await dbRun('DELETE FROM invoices WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Invoice deleted' });
+        const invoice = await dbGet('SELECT * FROM invoices WHERE id = ?', [req.params.id]);
+        if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+        if (await cancelRecord('invoices', invoice.id, req.user) === 'cancelled') {
+            for (const item of JSON.parse(invoice.lines || '[]')) {
+                await dbRun('UPDATE products SET stock = ROUND(stock + ?, 6) WHERE id = ?', [item.quantity, item.productId]);
+            }
+            // invoiceId ustunidan oldin yaratilgan fakturalar provodkasi tavsifdagi raqam bo'yicha topiladi
+            const incomePrefix = `Invoice ${invoice.number}: `;
+            await dbRun(
+                `UPDATE transactions SET cancelledAt = ?, cancelledBy = ? WHERE cancelledAt IS NULL AND (invoiceId = ?
+                    OR (invoiceId IS NULL AND ((category = 'sales' AND substr(description, 1, ?) = ?)
+                        OR (category = 'cogs' AND description = ?))))`,
+                [new Date().toISOString(), req.user.username || '', invoice.id,
+                    incomePrefix.length, incomePrefix, `Sotilgan mahsulot tannarxi (COGS): ${invoice.number}`]
+            );
+        }
+        res.json({ message: 'Invoice cancelled, stock and transactions reverted' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -901,7 +941,7 @@ app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), a
 
 app.get('/api/production/recipes', authenticate, async (req, res) => {
     try {
-        const rows = await dbAll('SELECT * FROM production_recipes ORDER BY name');
+        const rows = await dbAll(`SELECT * FROM production_recipes ${activeOnly(req)} ORDER BY name`);
         res.json(rows.map(r => ({ ...r, materials: JSON.parse(r.materials || '[]') })));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -932,18 +972,13 @@ app.put('/api/production/recipes/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/production/recipes/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM production_recipes WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Recipe deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/production/recipes/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('production_recipes', 'Recipe'));
 
 // ==================== PRODUCTION ORDERS ====================
 
 app.get('/api/production/orders', authenticate, async (req, res) => {
     try {
-        const rows = await dbAll('SELECT * FROM production_orders ORDER BY date DESC');
+        const rows = await dbAll(`SELECT * FROM production_orders ${activeOnly(req)} ORDER BY date DESC`);
         res.json(rows.map(r => ({ ...r, materials: JSON.parse(r.materials || '[]') })));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -962,7 +997,7 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
 
         let materialCost = 0;
         for (const item of materials) {
-            const product = await dbGet('SELECT * FROM products WHERE id = ?', [item.productId]);
+            const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
             if (!product) return res.status(400).json({ error: `Material product not found: ${item.productId}` });
             if (product.stock < item.quantity) {
                 return res.status(400).json({ error: `Not enough stock for material "${product.name}". Available: ${product.stock}` });
@@ -970,7 +1005,7 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
             materialCost += (product.purchasePrice || 0) * item.quantity;
         }
 
-        const finishedProduct = await dbGet('SELECT * FROM products WHERE id = ?', [finishedProductId]);
+        const finishedProduct = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [finishedProductId]);
         if (!finishedProduct) return res.status(400).json({ error: `Finished product not found: ${finishedProductId}` });
 
         const overhead = parseFloat(overheadCost) || 0;
@@ -987,12 +1022,12 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
         );
 
         for (const item of materials) {
-            await dbRun('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.productId]);
+            await dbRun('UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ?', [item.quantity, item.productId]);
         }
 
         const oldStock = finishedProduct.stock || 0;
         const oldPrice = finishedProduct.purchasePrice || 0;
-        const newTotalStock = oldStock + producedQuantity;
+        const newTotalStock = roundQty(oldStock + producedQuantity);
         const newAvgPrice = newTotalStock > 0 ? ((oldStock * oldPrice) + (producedQuantity * materialCostPerUnit)) / newTotalStock : materialCostPerUnit;
         await dbRun('UPDATE products SET stock = ?, purchasePrice = ? WHERE id = ?', [newTotalStock, newAvgPrice, finishedProductId]);
 
@@ -1004,22 +1039,32 @@ app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'a
     try {
         const order = await dbGet('SELECT * FROM production_orders WHERE id = ?', [req.params.id]);
         if (!order) return res.status(404).json({ error: 'Order not found' });
-        const materials = JSON.parse(order.materials || '[]');
+        const finished = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [order.finishedProductId]);
 
-        // Reverse the stock effect, matching the previous deleteProductionOrder behaviour
-        await dbRun('UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?', [order.producedQuantity, order.finishedProductId]);
-        for (const item of materials) {
-            await dbRun('UPDATE products SET stock = stock + ? WHERE id = ?', [item.quantity, item.productId]);
+        if (await cancelRecord('production_orders', order.id, req.user) === 'cancelled') {
+            if (finished) {
+                const taken = await dbRun(
+                    'UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ? AND ROUND(stock - ?, 6) >= 0',
+                    [order.producedQuantity, finished.id, order.producedQuantity]
+                );
+                if (taken.changes === 0) {
+                    // Mahsulot allaqachon sotilgan/sarflangan - buyurtma kuchda qoladi
+                    await dbRun('UPDATE production_orders SET cancelledAt = NULL, cancelledBy = NULL WHERE id = ?', [order.id]);
+                    return res.status(400).json({ error: `Bekor qilib bo'lmaydi: "${finished.name}" qoldig'i ${finished.stock || 0}, buyurtmada ${order.producedQuantity} ishlab chiqarilgan` });
+                }
+            }
+            for (const item of JSON.parse(order.materials || '[]')) {
+                await dbRun('UPDATE products SET stock = ROUND(stock + ?, 6) WHERE id = ?', [item.quantity, item.productId]);
+            }
         }
-        await dbRun('DELETE FROM production_orders WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Production order deleted, stock reverted' });
+        res.json({ message: 'Production order cancelled, stock reverted' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ==================== EMPLOYEES ====================
 
 app.get('/api/employees', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM employees ORDER BY name')); }
+    try { res.json(await dbAll(`SELECT * FROM employees ${activeOnly(req)} ORDER BY name`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1047,17 +1092,12 @@ app.put('/api/employees/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/employees/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
-    try {
-        await dbRun('DELETE FROM employees WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Employee deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/employees/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('employees', 'Employee'));
 
 // ==================== PAYROLL ====================
 
 app.get('/api/payroll', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM payroll_records ORDER BY date DESC')); }
+    try { res.json(await dbAll(`SELECT * FROM payroll_records ${activeOnly(req)} ORDER BY date DESC`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1069,7 +1109,7 @@ app.post('/api/payroll', authenticate, async (req, res) => {
         const { employeeId, period, bonus, deductions } = req.body;
         if (!employeeId || !period) return res.status(400).json({ error: 'employeeId and period are required' });
 
-        const employee = await dbGet('SELECT * FROM employees WHERE id = ?', [employeeId]);
+        const employee = await dbGet('SELECT * FROM employees WHERE id = ? AND cancelledAt IS NULL', [employeeId]);
         if (!employee) return res.status(404).json({ error: 'Employee not found' });
 
         const settings = await getSettingsObject();
@@ -1108,9 +1148,11 @@ app.post('/api/payroll', authenticate, async (req, res) => {
 
 app.delete('/api/payroll/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
     try {
-        await dbRun('DELETE FROM payroll_records WHERE id = ?', [req.params.id]);
-        await dbRun('DELETE FROM transactions WHERE payrollRecordId = ?', [req.params.id]);
-        res.json({ message: 'Payroll record deleted' });
+        const outcome = await cancelRecord('payroll_records', req.params.id, req.user);
+        if (outcome === 'missing') return res.status(404).json({ error: 'Payroll record not found' });
+        await dbRun('UPDATE transactions SET cancelledAt = ?, cancelledBy = ? WHERE payrollRecordId = ? AND cancelledAt IS NULL',
+            [new Date().toISOString(), req.user.username || '', req.params.id]);
+        res.json({ message: 'Payroll record cancelled' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1160,7 +1202,7 @@ app.put('/api/company-info', authenticate, async (req, res) => {
 // ==================== DOCUMENTS (shartnoma, akt, ishonchnoma, kassa order) ====================
 
 app.get('/api/documents', authenticate, async (req, res) => {
-    try { res.json(await dbAll('SELECT * FROM documents ORDER BY createdAt DESC')); }
+    try { res.json(await dbAll(`SELECT * FROM documents ${activeOnly(req)} ORDER BY createdAt DESC`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1198,12 +1240,7 @@ app.put('/api/documents/:id/status', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/documents/:id', authenticate, async (req, res) => {
-    try {
-        await dbRun('DELETE FROM documents WHERE id = ?', [req.params.id]);
-        res.json({ message: 'Document deleted' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
+app.delete('/api/documents/:id', authenticate, cancelHandler('documents', 'Document'));
 
 // ==================== CHART OF ACCOUNTS (Schyotlar rejasi) ====================
 
@@ -1215,7 +1252,7 @@ app.get('/api/chart-of-accounts', authenticate, (req, res) => {
 
 app.get('/api/statistics', authenticate, async (req, res) => {
     try {
-        const transactions = await dbAll('SELECT * FROM transactions');
+        const transactions = await dbAll('SELECT * FROM transactions WHERE cancelledAt IS NULL');
         const settings = await getSettingsObject();
 
         const amountOf = (t) => (t.amount_base !== null && t.amount_base !== undefined ? t.amount_base : t.amount) || 0;

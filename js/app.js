@@ -1723,7 +1723,7 @@ class AccountingApp {
     }
 
     async loadRecipeIntoProductionForm(recipe) {
-        const producedQuantity = parseInt(document.getElementById('productionQuantity').value, 10) || 1;
+        const producedQuantity = parseFloat(document.getElementById('productionQuantity').value) || 1;
         const container = document.getElementById('materialUsageRows');
         container.innerHTML = '';
 
@@ -1735,7 +1735,7 @@ class AccountingApp {
         for (const material of recipe.materials) {
             await this.addProductionMaterialRow({
                 productId: material.productId,
-                quantity: material.qtyPerUnit * producedQuantity
+                quantity: Math.round(material.qtyPerUnit * producedQuantity * 1e6) / 1e6
             });
         }
 
@@ -1779,7 +1779,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Miqdor:</label>
-                    <input type="number" class="material-quantity" min="1" value="${item.quantity || 1}" required>
+                    <input type="number" class="material-quantity" min="0" step="any" value="${item.quantity || 1}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -1820,7 +1820,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Bir birlik uchun miqdor:</label>
-                    <input type="number" class="recipe-material-quantity" min="1" value="${item.quantity || 1}" required>
+                    <input type="number" class="recipe-material-quantity" min="0" step="any" value="${item.quantity || 1}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -1939,7 +1939,7 @@ class AccountingApp {
         e.preventDefault();
 
         const finishedProductId = document.getElementById('productionProduct').value;
-        const producedQuantity = parseInt(document.getElementById('productionQuantity').value, 10);
+        const producedQuantity = parseFloat(document.getElementById('productionQuantity').value);
         const date = document.getElementById('productionDate').value;
         const description = document.getElementById('productionDescription').value;
         const rows = Array.from(document.querySelectorAll('#materialUsageRows .material-row'));
@@ -1957,7 +1957,7 @@ class AccountingApp {
         const materials = [];
         for (const row of rows) {
             const productId = row.querySelector('.material-product-select').value;
-            const quantity = parseInt(row.querySelector('.material-quantity').value, 10);
+            const quantity = parseFloat(row.querySelector('.material-quantity').value);
             if (!productId || !quantity || quantity <= 0) {
                 this.showMessage('Iltimos, material va miqdorni to\'g\'ri belgilang', 'error');
                 return;
@@ -2981,10 +2981,10 @@ class AccountingApp {
             this.showMessage('Faqat administrator barcha ma\'lumotlarni o\'chira oladi', 'error');
             return;
         }
-        if (!(await this.confirmDialog('DIQQAT: bu serverdagi umumiy (barcha foydalanuvchilar ko\'radigan) ma\'lumotlarni butunlay o\'chiradi. Davom etilsinmi?', 'Diqqat!'))) {
+        if (!(await this.confirmDialog('DIQQAT: bu serverdagi umumiy (barcha foydalanuvchilar ko\'radigan) ma\'lumotlarni ro\'yxatlardan olib tashlaydi (bazada "bekor qilingan" belgisi bilan saqlanadi). Davom etilsinmi?', 'Diqqat!'))) {
             return;
         }
-        if (!(await this.confirmDialog('Ishonchingiz komilmi? Bu amalni orqaga qaytarib bo\'lmaydi.', 'Oxirgi tasdiq'))) {
+        if (!(await this.confirmDialog('Ishonchingiz komilmi? Bu amalni ilovadan orqaga qaytarib bo\'lmaydi.', 'Oxirgi tasdiq'))) {
             return;
         }
 
@@ -2995,12 +2995,13 @@ class AccountingApp {
                 api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments()
             ]);
             await Promise.all(documents.map(d => api.deleteDocument(d.id)));
+            // Mahsulotlar avval bekor qilinadi - aks holda sotilib ketgan mahsulot buyurtmasini bekor qilib bo'lmaydi
+            await Promise.all(products.map(p => api.deleteProduct(p.id)));
             await Promise.all(invoices.map(i => api.deleteInvoice(i.id)));
             await Promise.all(productionOrders.map(o => api.deleteProductionOrder(o.id)));
             await Promise.all(productionRecipes.map(r => api.deleteProductionRecipe(r.id)));
             await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
             await Promise.all(employees.map(e => api.deleteEmployee(e.id)));
-            await Promise.all(products.map(p => api.deleteProduct(p.id)));
             await Promise.all(clients.map(c => api.deleteClient(c.id)));
             await Promise.all(suppliers.map(s => api.deleteSupplier(s.id)));
         } catch (err) {
@@ -3413,6 +3414,8 @@ class AccountingApp {
         let product = products.find(p => (p.name || '').trim().toLowerCase() === norm);
 
         if (direction === 'client') {
+            // Oldingi qatorlar qoldiqni o'zgartirgan bo'lishi mumkin - joriy qoldiqni serverdan olamiz
+            if (product) Object.assign(product, await api.getProductById(product.id));
             const available = product ? (parseFloat(product.stock) || 0) : 0;
             const shortfall = item.quantity - available;
 
@@ -3651,7 +3654,7 @@ class AccountingApp {
             name: document.getElementById('productName').value,
             category: document.getElementById('productCategory').value,
             unit: document.getElementById('productUnit').value,
-            minStock: parseInt(document.getElementById('minStock').value) || 10,
+            minStock: parseFloat(document.getElementById('minStock').value) || 10,
             purchasePrice: parseFloat(document.getElementById('purchasePrice').value) || 0,
             sellingPrice: parseFloat(document.getElementById('sellingPrice').value) || 0,
             default_currency: selectedCurrency || defaultCurrency
@@ -3713,7 +3716,7 @@ class AccountingApp {
         e.preventDefault();
 
         const productId = document.getElementById('movementProduct').value;
-        const quantity = parseInt(document.getElementById('movementQuantity').value);
+        const quantity = parseFloat(document.getElementById('movementQuantity').value);
         const date = document.getElementById('movementDate').value;
         const description = document.getElementById('movementDescription').value;
         const unitCostRaw = document.getElementById('movementUnitCost').value;
