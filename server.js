@@ -53,10 +53,52 @@ const addColumnIfNotExists = (table, columnName, columnDef) => {
 };
 
 const CANCELLABLE_TABLES = ['clients', 'suppliers', 'products', 'transactions', 'invoices',
-    'production_recipes', 'production_orders', 'employees', 'payroll_records', 'documents'];
+    'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents'];
 
 // Kasr miqdorlarda 0.1 + 0.2 = 0.30000000000000004 kabi qoldiqlarni yo'qotadi
 const roundQty = (n) => Math.round(n * 1e6) / 1e6;
+
+const returnStock = async (items) => {
+    for (const item of items) {
+        await dbRun('UPDATE products SET stock = ROUND(stock + ?, 6) WHERE id = ?', [item.quantity, item.productId]);
+    }
+};
+
+// Hamma qatorni ombordan ayiradi yoki hech birini: bir mahsulot bir necha qatorda bo'lsa jamlab tekshiradi.
+// Yetarli bo'lsa null, yetishmasa xato matni qaytadi (nima qancha yetishmasligi - xarid uchun ro'yxat).
+const takeStock = async (items) => {
+    const totals = new Map();
+    items.forEach(i => totals.set(i.productId, roundQty((totals.get(i.productId) || 0) + Number(i.quantity))));
+
+    const taken = [];
+    const shortages = [];
+    for (const [productId, quantity] of totals) {
+        const result = await dbRun(
+            'UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ? AND cancelledAt IS NULL AND ROUND(stock - ?, 6) >= 0',
+            [quantity, productId, quantity]
+        );
+        if (result.changes > 0) {
+            taken.push({ productId, quantity });
+        } else {
+            const p = await dbGet('SELECT name, unit, stock FROM products WHERE id = ?', [productId]);
+            const stock = (p && p.stock) || 0;
+            shortages.push(`"${p ? p.name : productId}": kerak ${quantity}, mavjud ${stock}, yetishmaydi ${roundQty(quantity - stock)} ${(p && p.unit) || ''}`.trim());
+        }
+    }
+    if (shortages.length === 0) return null;
+    await returnStock(taken);
+    return `Omborda yetarli emas: ${shortages.join('; ')}`;
+};
+
+// Tayyor mahsulotni omborga kirim qilib, o'rtacha o'lchangan tannarxni qayta hisoblaydi (bitta atomar so'rov)
+const receiveFinished = (productId, quantity, unitCost) => dbRun(
+    `UPDATE products SET
+        purchasePrice = CASE WHEN COALESCE(stock, 0) + ? > 0
+            THEN (COALESCE(stock, 0) * COALESCE(purchasePrice, 0) + ? * ?) / (COALESCE(stock, 0) + ?) ELSE ? END,
+        stock = ROUND(COALESCE(stock, 0) + ?, 6)
+     WHERE id = ?`,
+    [quantity, quantity, unitCost, quantity, unitCost, quantity, productId]
+);
 
 // Ro'yxatlar bekor qilingan yozuvlarni ko'rsatmaydi; ?includeCancelled=true ularni ham qaytaradi
 const activeOnly = (req) => (req.query.includeCancelled === 'true' ? '' : 'WHERE cancelledAt IS NULL');
@@ -171,6 +213,38 @@ const initializeDatabase = () => {
             recipeId TEXT,
             productionCost REAL,
             materialCostPerUnit REAL,
+            createdAt TEXT NOT NULL
+        )`);
+
+        // Seriya raqamli har bir dona: qaysi bosqichda, holati (in_progress | done | scrapped)
+        db.run(`CREATE TABLE IF NOT EXISTS production_units (
+            id TEXT PRIMARY KEY,
+            serial TEXT NOT NULL UNIQUE,
+            productId TEXT NOT NULL,
+            recipeId TEXT,
+            orderId TEXT,
+            status TEXT NOT NULL DEFAULT 'in_progress',
+            currentStage INTEGER NOT NULL DEFAULT 1,
+            materials TEXT,
+            materialCost REAL,
+            description TEXT,
+            date TEXT NOT NULL,
+            completedAt TEXT,
+            createdAt TEXT NOT NULL
+        )`);
+
+        // Bosqich tarixi: kim bajardi, necha soat, natija (pass | rework | scrap) va brak sababi
+        db.run(`CREATE TABLE IF NOT EXISTS production_stage_log (
+            id TEXT PRIMARY KEY,
+            unitId TEXT NOT NULL,
+            stage INTEGER NOT NULL,
+            result TEXT NOT NULL,
+            employeeId TEXT,
+            employeeName TEXT,
+            hours REAL,
+            defectReason TEXT,
+            note TEXT,
+            recordedBy TEXT,
             createdAt TEXT NOT NULL
         )`);
 
@@ -338,7 +412,8 @@ const DEFAULT_SETTINGS = {
     taxSSV: '12',
     taxNDFL: '12',
     defaultCurrency: BASE_CURRENCY,
-    productionMarkup: '20'
+    productionMarkup: '20',
+    serialPrefix: 'DR'
 };
 
 const COMPANY_INFO_KEYS = ['companyName', 'companyLegalForm', 'companyStir', 'companyOked', 'companyAddress',
@@ -395,6 +470,7 @@ const ACTIVITY_ENTITY_LABELS = {
     'inventory-movements': 'Ombor harakati', currencies: 'Valyuta', 'exchange-rates': 'Valyuta kursi',
     transactions: 'Tranzaksiya', invoices: 'Savdo hisob-fakturasi',
     'production/recipes': 'Ishlab chiqarish kalkulyatsiyasi (retsept)', 'production/orders': 'Ishlab chiqarish buyurtmasi',
+    'production/units': 'Seriyali dona',
     employees: 'Xodim', payroll: 'Ish haqi yozuvi', settings: 'Sozlamalar', 'company-info': "Tashkilot ma'lumotlari",
     documents: 'Hujjat', users: 'Foydalanuvchi'
 };
@@ -409,6 +485,13 @@ function describeActivity(req, resBody) {
 
     if (entityKey === 'documents' && parts[2] === 'status') {
         return `${label} holati "${(req.body && req.body.status) || ''}" ga o'zgartirildi`;
+    }
+
+    if (entityKey === 'production/units' && req.method === 'POST' && resBody) {
+        if (Array.isArray(resBody)) return `${label} ishga tushirildi: ${resBody.map(u => u.serial).join(', ')}`;
+        const { stage, result } = resBody.logEntry;
+        const outcome = { pass: 'yopildi', rework: 'brak, qayta ishlashga', scrap: 'yaroqsiz deb topildi' }[result];
+        return `${label} ${resBody.serial}: ${stage}-bosqich ${outcome}`;
     }
 
     const actionWord = ACTIVITY_ACTION_WORDS[req.method] || req.method;
@@ -868,9 +951,6 @@ app.post('/api/invoices', authenticate, async (req, res) => {
             }
             const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
             if (!product) return res.status(400).json({ error: `Product not found: ${item.productId}` });
-            if (product.stock < item.quantity) {
-                return res.status(400).json({ error: `Not enough stock for "${product.name}". Available: ${product.stock}` });
-            }
             subtotal += item.quantity * item.price;
             // Sotilgan mahsulot tannarxi (COGS) — sotish paytidagi joriy o'rtacha o'lchangan tannarxda hisoblanadi
             cogsTotal += item.quantity * (product.purchasePrice || 0);
@@ -886,15 +966,14 @@ app.post('/api/invoices', authenticate, async (req, res) => {
         const createdAt = new Date().toISOString();
         const invoiceNumber = number || `INV-${Date.now()}`;
 
+        const shortage = await takeStock(lineItems);
+        if (shortage) return res.status(400).json({ error: shortage });
+
         await dbRun(
             `INSERT INTO invoices (id, number, clientId, description, lines, subtotal, vatRate, vatAmount, total, date, status, createdAt)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [id, invoiceNumber, clientId || '', description || '', JSON.stringify(lineItems), subtotal, vatRate, vatAmount, total, date || createdAt, 'Yaratildi', createdAt]
-        );
-
-        for (const item of lineItems) {
-            await dbRun('UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ?', [item.quantity, item.productId]);
-        }
+        ).catch(async (err) => { await returnStock(lineItems); throw err; });
 
         const transaction = await insertTransaction({
             date: date || createdAt, clientId, invoiceId: id, type: 'income', category: 'sales',
@@ -920,9 +999,7 @@ app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), a
         const invoice = await dbGet('SELECT * FROM invoices WHERE id = ?', [req.params.id]);
         if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
         if (await cancelRecord('invoices', invoice.id, req.user) === 'cancelled') {
-            for (const item of JSON.parse(invoice.lines || '[]')) {
-                await dbRun('UPDATE products SET stock = ROUND(stock + ?, 6) WHERE id = ?', [item.quantity, item.productId]);
-            }
+            await returnStock(JSON.parse(invoice.lines || '[]'));
             // invoiceId ustunidan oldin yaratilgan fakturalar provodkasi tavsifdagi raqam bo'yicha topiladi
             const incomePrefix = `Invoice ${invoice.number}: `;
             await dbRun(
@@ -997,11 +1074,9 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
 
         let materialCost = 0;
         for (const item of materials) {
+            if (!(Number(item.quantity) > 0)) return res.status(400).json({ error: "Material miqdori musbat son bo'lishi kerak" });
             const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
             if (!product) return res.status(400).json({ error: `Material product not found: ${item.productId}` });
-            if (product.stock < item.quantity) {
-                return res.status(400).json({ error: `Not enough stock for material "${product.name}". Available: ${product.stock}` });
-            }
             materialCost += (product.purchasePrice || 0) * item.quantity;
         }
 
@@ -1015,21 +1090,16 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
         const createdAt = new Date().toISOString();
         const materialCostPerUnit = producedQuantity > 0 ? productionCost / producedQuantity : 0;
 
+        const shortage = await takeStock(materials);
+        if (shortage) return res.status(400).json({ error: shortage });
+
         await dbRun(
             `INSERT INTO production_orders (id, finishedProductId, producedQuantity, materials, date, description, recipeId, productionCost, materialCostPerUnit, overheadCost, createdAt)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [id, finishedProductId, producedQuantity, JSON.stringify(materials), date || createdAt, description || '', recipeId || '', productionCost, materialCostPerUnit, overhead, createdAt]
         );
 
-        for (const item of materials) {
-            await dbRun('UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ?', [item.quantity, item.productId]);
-        }
-
-        const oldStock = finishedProduct.stock || 0;
-        const oldPrice = finishedProduct.purchasePrice || 0;
-        const newTotalStock = roundQty(oldStock + producedQuantity);
-        const newAvgPrice = newTotalStock > 0 ? ((oldStock * oldPrice) + (producedQuantity * materialCostPerUnit)) / newTotalStock : materialCostPerUnit;
-        await dbRun('UPDATE products SET stock = ?, purchasePrice = ? WHERE id = ?', [newTotalStock, newAvgPrice, finishedProductId]);
+        await receiveFinished(finishedProductId, producedQuantity, materialCostPerUnit);
 
         res.json({ id, finishedProductId, producedQuantity, materials, date, description, recipeId, productionCost, materialCostPerUnit, overheadCost: overhead, createdAt });
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -1053,11 +1123,179 @@ app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'a
                     return res.status(400).json({ error: `Bekor qilib bo'lmaydi: "${finished.name}" qoldig'i ${finished.stock || 0}, buyurtmada ${order.producedQuantity} ishlab chiqarilgan` });
                 }
             }
-            for (const item of JSON.parse(order.materials || '[]')) {
-                await dbRun('UPDATE products SET stock = ROUND(stock + ?, 6) WHERE id = ?', [item.quantity, item.productId]);
-            }
+            await returnStock(JSON.parse(order.materials || '[]'));
+            // Buyurtma seriyali dona yakunida yaratilgan bo'lsa, o'sha dona ham bekor bo'ladi
+            const unit = await dbGet('SELECT id FROM production_units WHERE orderId = ?', [order.id]);
+            if (unit) await cancelRecord('production_units', unit.id, req.user);
         }
         res.json({ message: 'Production order cancelled, stock reverted' });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ==================== PRODUCTION UNITS (seriya raqami va 8 bosqich) ====================
+// Dona ochilganda materiallar ombordan olinadi, tayyor mahsulot qoldig'iga faqat oxirgi bosqich (sinov)
+// yopilganda qo'shiladi - shuning uchun sinovdan o'tmagan dona sotuvga chiqa olmaydi.
+
+const PRODUCTION_STAGES = [
+    { stage: 1, name: 'List va profil kesish', normHours: 3 },
+    { stage: 2, name: 'Bukish', normHours: 1.5 },
+    { stage: 3, name: "Val, disk, o'q ishlovi", normHours: 5 },
+    { stage: 4, name: 'Payvandlash', normHours: 6 },
+    { stage: 5, name: "Rotor yig'ish va balanslash", normHours: 1 },
+    { stage: 6, name: "Tozalash va bo'yash", normHours: 2.5 },
+    { stage: 7, name: "Yig'ish va elektr", normHours: 4 },
+    { stage: 8, name: 'Sinov va qadoqlash', normHours: 1 }
+];
+
+const formatUnit = (u) => ({ ...u, materials: JSON.parse(u.materials || '[]') });
+
+// DR-2027-0001. Raqam bekor qilingan yoki yaroqsiz donadan keyin ham qayta ishlatilmaydi.
+// MAX va INSERT bitta so'rovda - bir vaqtda ochilgan ikki partiya bir xil raqam olmaydi.
+const insertUnit = async (unit, prefix) => {
+    const base = `${prefix}-${unit.date.slice(0, 4)}-`;
+    await dbRun(
+        `INSERT INTO production_units (id, serial, productId, recipeId, materials, materialCost, description, date, createdAt)
+         SELECT ?, ? || printf('%04d', COALESCE(MAX(CAST(substr(serial, ?) AS INTEGER)), 0) + 1), ?, ?, ?, ?, ?, ?, ?
+         FROM production_units WHERE substr(serial, 1, ?) = ?`,
+        [unit.id, base, base.length + 1, unit.productId, unit.recipeId, JSON.stringify(unit.materials),
+            unit.materialCost, unit.description, unit.date, unit.createdAt, base.length, base]
+    );
+    return formatUnit(await dbGet('SELECT * FROM production_units WHERE id = ?', [unit.id]));
+};
+
+app.get('/api/production/stages', authenticate, (req, res) => res.json(PRODUCTION_STAGES));
+
+app.get('/api/production/units', authenticate, async (req, res) => {
+    try {
+        const rows = await dbAll(`SELECT * FROM production_units ${activeOnly(req)} ORDER BY createdAt DESC, serial DESC`);
+        res.json(rows.map(formatUnit));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.get('/api/production/units/:id', authenticate, async (req, res) => {
+    try {
+        const unit = await dbGet('SELECT * FROM production_units WHERE id = ? OR serial = ?', [req.params.id, req.params.id]);
+        if (!unit) return res.status(404).json({ error: 'Unit not found' });
+        const log = await dbAll('SELECT * FROM production_stage_log WHERE unitId = ? ORDER BY createdAt, rowid', [unit.id]);
+        res.json({ ...formatUnit(unit), log });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/production/units', authenticate, async (req, res) => {
+    try {
+        const { recipeId, date, description } = req.body;
+        const quantity = Number(req.body.quantity === undefined ? 1 : req.body.quantity);
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+            return res.status(400).json({ error: "Soni 1 dan 100 gacha butun son bo'lishi kerak" });
+        }
+        if (date && !/^\d{4}-\d{2}-\d{2}/.test(date)) return res.status(400).json({ error: "Sana noto'g'ri" });
+        const recipe = await dbGet('SELECT * FROM production_recipes WHERE id = ? AND cancelledAt IS NULL', [recipeId]);
+        if (!recipe) return res.status(400).json({ error: 'Retsept topilmadi' });
+        const product = await dbGet('SELECT id FROM products WHERE id = ? AND cancelledAt IS NULL', [recipe.finishedProductId]);
+        if (!product) return res.status(400).json({ error: 'Retseptdagi tayyor mahsulot topilmadi' });
+
+        const materials = JSON.parse(recipe.materials || '[]').map(m => ({ productId: m.productId, quantity: Number(m.qtyPerUnit) }));
+        if (materials.length === 0 || materials.some(m => !(m.quantity > 0))) {
+            return res.status(400).json({ error: "Retseptda material normasi to'liq emas" });
+        }
+        let materialCost = 0;
+        for (const m of materials) {
+            const material = await dbGet('SELECT purchasePrice FROM products WHERE id = ? AND cancelledAt IS NULL', [m.productId]);
+            materialCost += ((material && material.purchasePrice) || 0) * m.quantity;
+        }
+
+        const batch = materials.map(m => ({ ...m, quantity: roundQty(m.quantity * quantity) }));
+        const shortage = await takeStock(batch);
+        if (shortage) return res.status(400).json({ error: shortage });
+
+        const settings = await getSettingsObject();
+        const createdAt = new Date().toISOString();
+        const units = [];
+        try {
+            for (let i = 0; i < quantity; i++) {
+                units.push(await insertUnit({
+                    id: randomUUID(), productId: recipe.finishedProductId, recipeId: recipe.id, materials, materialCost,
+                    description: description || '', date: date || createdAt, createdAt
+                }, settings.serialPrefix || 'DR'));
+            }
+        } catch (err) {
+            // Ochilmay qolgan donalarning materiali omborga qaytadi
+            await returnStock(materials.map(m => ({ ...m, quantity: m.quantity * (quantity - units.length) })));
+            throw err;
+        }
+        res.json(units);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Joriy bosqich natijasi. pass - keyingi bosqich ochiladi (oxirgisi bo'lsa dona omborga kiradi),
+// rework - brak qayd etiladi, bosqich ochiq qoladi, scrap - dona yaroqsiz, materiali qaytmaydi.
+app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
+    try {
+        const { result, employeeId, defectReason, note } = req.body;
+        const stage = Number(req.body.stage);
+        const hours = req.body.hours === undefined || req.body.hours === null || req.body.hours === '' ? null : Number(req.body.hours);
+        if (!['pass', 'rework', 'scrap'].includes(result)) return res.status(400).json({ error: "Natija: pass, rework yoki scrap bo'lishi kerak" });
+        if (hours !== null && !(hours >= 0)) return res.status(400).json({ error: "Soat manfiy bo'lmagan son bo'lishi kerak" });
+        if (result !== 'pass' && !(defectReason || '').trim()) return res.status(400).json({ error: 'Brak sababini yozing' });
+        const employee = await dbGet('SELECT * FROM employees WHERE id = ? AND cancelledAt IS NULL', [employeeId]);
+        if (!employee) return res.status(400).json({ error: 'Bajaruvchi xodimni tanlang' });
+
+        const unit = await dbGet('SELECT * FROM production_units WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
+        if (!unit) return res.status(404).json({ error: 'Unit not found' });
+        const isLast = unit.currentStage === PRODUCTION_STAGES.length;
+        const product = await dbGet('SELECT id FROM products WHERE id = ? AND cancelledAt IS NULL', [unit.productId]);
+        if (result === 'pass' && isLast && !product) return res.status(400).json({ error: 'Tayyor mahsulot kartochkasi bekor qilingan' });
+
+        // Shart so'rovning o'zida: bosqichni sakrab o'tib yoki ikki marta yopib bo'lmaydi
+        const createdAt = new Date().toISOString();
+        const finished = result === 'pass' && isLast;
+        const status = finished ? 'done' : (result === 'scrap' ? 'scrapped' : 'in_progress');
+        const moved = await dbRun(
+            `UPDATE production_units SET status = ?, currentStage = ?, completedAt = ?
+             WHERE id = ? AND status = 'in_progress' AND currentStage = ? AND cancelledAt IS NULL`,
+            [status, result === 'pass' && !isLast ? stage + 1 : stage, status === 'in_progress' ? null : createdAt, unit.id, stage]
+        );
+        if (moved.changes === 0) {
+            return res.status(409).json({ error: unit.status === 'in_progress'
+                ? `Hozir ${unit.currentStage}-bosqich ochiq, ${req.body.stage}-bosqichni yopib bo'lmaydi`
+                : "Bu dona bo'yicha ish yakunlangan" });
+        }
+
+        const logEntry = { id: randomUUID(), unitId: unit.id, stage, result, employeeId: employee.id, employeeName: employee.name,
+            hours, defectReason: result === 'pass' ? '' : defectReason.trim(), note: note || '', recordedBy: req.user.username || '', createdAt };
+        await dbRun(
+            `INSERT INTO production_stage_log (id, unitId, stage, result, employeeId, employeeName, hours, defectReason, note, recordedBy, createdAt)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, Object.values(logEntry));
+
+        if (finished) {
+            // Hisobotlar production_orders'dan o'qiydi - tayyor dona u yerda 1 donalik buyurtma bo'lib ko'rinadi
+            const orderId = randomUUID();
+            await dbRun(
+                `INSERT INTO production_orders (id, finishedProductId, producedQuantity, materials, date, description, recipeId, productionCost, materialCostPerUnit, overheadCost, createdAt)
+                 VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 0, ?)`,
+                [orderId, unit.productId, unit.materials, createdAt, `Seriya raqami: ${unit.serial}`, unit.recipeId || '', unit.materialCost, unit.materialCost, createdAt]
+            );
+            await dbRun('UPDATE production_units SET orderId = ? WHERE id = ?', [orderId, unit.id]);
+            await receiveFinished(unit.productId, 1, unit.materialCost);
+        }
+        res.json({ ...formatUnit(await dbGet('SELECT * FROM production_units WHERE id = ?', [unit.id])), logEntry });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.delete('/api/production/units/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+    try {
+        const unit = await dbGet('SELECT * FROM production_units WHERE id = ?', [req.params.id]);
+        if (!unit) return res.status(404).json({ error: 'Unit not found' });
+        // Shart so'rovda: shu paytda yakunlangan dona bekor bo'lib, materiali ikki marta qaytib qolmasin
+        const cancelled = await dbRun(
+            "UPDATE production_units SET cancelledAt = ?, cancelledBy = ? WHERE id = ? AND status = ? AND status != 'done' AND cancelledAt IS NULL",
+            [new Date().toISOString(), req.user.username || '', unit.id, unit.status]
+        );
+        if (cancelled.changes === 0 && !unit.cancelledAt) {
+            return res.status(400).json({ error: "Tayyor dona ishlab chiqarish buyurtmalari ro'yxatidan bekor qilinadi" });
+        }
+        if (cancelled.changes > 0 && unit.status === 'in_progress') await returnStock(JSON.parse(unit.materials || '[]'));
+        res.json({ message: 'Unit cancelled' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

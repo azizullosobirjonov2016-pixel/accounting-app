@@ -422,6 +422,7 @@ class AccountingApp {
         document.querySelectorAll('.close').forEach(closeBtn => {
             closeBtn.addEventListener('click', () => {
                 document.getElementById('addProductModal').style.display = 'none';
+                document.getElementById('unitModal').style.display = 'none';
                 document.getElementById('stockMovementModal').style.display = 'none';
             });
         });
@@ -444,7 +445,7 @@ class AccountingApp {
                 document.getElementById('confirmModalCancel').click();
                 return;
             }
-            ['addProductModal', 'stockMovementModal'].forEach(id => {
+            ['addProductModal', 'stockMovementModal', 'unitModal'].forEach(id => {
                 const modal = document.getElementById(id);
                 if (modal && modal.style.display === 'block') modal.style.display = 'none';
             });
@@ -467,6 +468,11 @@ class AccountingApp {
 
         // Production actions
         document.getElementById('productionForm').addEventListener('submit', (e) => this.handleAddProductionOrder(e));
+        document.getElementById('unitForm').addEventListener('submit', (e) => this.handleAddUnits(e));
+        document.getElementById('unitSearch').addEventListener('input', () => this.renderUnits());
+        document.getElementById('unitStatusFilter').addEventListener('change', () => this.renderUnits());
+        document.getElementById('stageForm').addEventListener('submit', (e) => this.handleStageSubmit(e));
+        document.getElementById('stageResult').addEventListener('change', () => this.toggleDefectField());
         document.getElementById('addMaterialRowBtn').addEventListener('click', () => this.addProductionMaterialRow());
         document.getElementById('productionRecipeSelect').addEventListener('change', () => this.applySelectedRecipe());
         document.getElementById('loadRecipeBtn').addEventListener('click', () => this.applySelectedRecipe());
@@ -1628,13 +1634,171 @@ class AccountingApp {
         await this.loadRecipeManagement();
         await this.displayProductionOrders();
         await this.updateProductionCostPreview();
+        document.getElementById('unitForm').reset();
+        document.getElementById('unitDate').value = today;
+        await this.loadUnits();
+    }
+
+    // SERIYALI ISHLAB CHIQARISH (seriya raqami, 8 bosqich)
+    async loadUnits() {
+        const [units, stages, products] = await Promise.all([
+            api.getProductionUnits(), api.getProductionStages(), api.getProducts()
+        ]);
+        this.units = units;
+        this.stages = stages;
+        this.unitProductNames = new Map(products.map(p => [p.id, p.name]));
+        this.renderUnits();
+    }
+
+    renderUnits() {
+        const esc = (v) => documentManager.esc(v);
+        const search = document.getElementById('unitSearch').value.trim().toLowerCase();
+        const status = document.getElementById('unitStatusFilter').value;
+        const nameOf = (u) => this.unitProductNames.get(u.productId) || 'Noma\'lum';
+        const rows = (this.units || []).filter(u => (!status || u.status === status)
+            && (!search || `${u.serial} ${nameOf(u)} ${u.description || ''}`.toLowerCase().includes(search)));
+
+        const tbody = document.getElementById('unitTableBody');
+        if (rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Bu holatda dona yo\'q</td></tr>';
+            return;
+        }
+        const btn = 'style="padding: 0.4rem 0.8rem; font-size: 0.8rem;"';
+        tbody.innerHTML = rows.map(u => {
+            const stage = this.stages[u.currentStage - 1];
+            const label = u.status === 'done' ? '✅ Tayyor'
+                : `${u.status === 'scrapped' ? '❌ Yaroqsiz: ' : ''}${u.currentStage}/${this.stages.length} ${stage.name}`;
+            return `
+                <tr>
+                    <td><strong>${esc(u.serial)}</strong>${u.description ? `<br><small>${esc(u.description)}</small>` : ''}</td>
+                    <td>${esc(nameOf(u))}</td>
+                    <td>${new Date(u.date).toLocaleDateString('uz-UZ')}</td>
+                    <td>${esc(label)}</td>
+                    <td>${this.formatNumber(u.materialCost || 0)} so'm</td>
+                    <td>
+                        <button class="btn btn-secondary" ${btn} onclick="app.openUnit('${u.id}')">${u.status === 'in_progress' ? 'Bosqich' : 'Tarix'}</button>
+                        ${u.status === 'in_progress' ? `<button class="btn btn-danger" ${btn} onclick="app.cancelUnit('${u.id}')">Bekor qilish</button>` : ''}
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    async handleAddUnits(e) {
+        e.preventDefault();
+        let units;
+        try {
+            units = await this.withLoading(document.getElementById('unitSubmitBtn'), () => api.addProductionUnits({
+                recipeId: document.getElementById('unitRecipe').value,
+                quantity: document.getElementById('unitQuantity').value,
+                date: document.getElementById('unitDate').value,
+                description: document.getElementById('unitDescription').value.trim()
+            }));
+        } catch (err) {
+            // Yetishmagan materiallar ro'yxati uzun bo'lishi mumkin - 3 soniyalik xabar o'rniga oyna
+            await this.alertDialog(err.message, 'Ishga tushirib bo\'lmadi');
+            return;
+        }
+        const serials = units.map(u => u.serial);
+        await this.loadProduction();
+        this.showMessage(`Ishga tushirildi: ${serials[0]}${serials.length > 1 ? ` – ${serials[serials.length - 1]}` : ''}`, 'success');
+    }
+
+    async openUnit(unitId) {
+        const esc = (v) => documentManager.esc(v);
+        let unit, employees;
+        try {
+            [unit, employees] = await Promise.all([api.getProductionUnit(unitId), api.getEmployees()]);
+        } catch (err) {
+            this.showMessage('Donani ochishda xato: ' + err.message, 'error');
+            return;
+        }
+        this.openedUnit = unit;
+        document.getElementById('unitModalTitle').textContent = `${unit.serial} — ${this.unitProductNames.get(unit.productId) || 'Noma\'lum'}`;
+
+        const form = document.getElementById('stageForm');
+        form.style.display = unit.status === 'in_progress' ? '' : 'none';
+        if (unit.status === 'in_progress') {
+            const stage = this.stages[unit.currentStage - 1];
+            form.reset();
+            document.getElementById('stageFormTitle').textContent = `${stage.stage}-bosqich: ${stage.name} (norma ${stage.normHours} soat)`;
+            document.getElementById('stageEmployee').innerHTML =
+                `<option value="">${employees.length ? '-- Tanlang --' : 'Avval xodim qo\'shing'}</option>` +
+                employees.map(emp => `<option value="${emp.id}">${esc(emp.name)}${emp.position ? ` (${esc(emp.position)})` : ''}</option>`).join('');
+            this.toggleDefectField();
+        }
+
+        const results = { pass: '✅ Bajarildi', rework: '🔁 Brak', scrap: '❌ Yaroqsiz' };
+        document.getElementById('unitLogBody').innerHTML = unit.log.length === 0
+            ? '<tr><td colspan="5" class="empty-state">Hali yozuv yo\'q</td></tr>'
+            : unit.log.map(l => `
+                <tr>
+                    <td>${new Date(l.createdAt).toLocaleString('uz-UZ')}</td>
+                    <td>${l.stage}. ${esc(this.stages[l.stage - 1].name)}</td>
+                    <td>${esc(l.employeeName)}</td>
+                    <td>${l.hours === null ? '' : l.hours}</td>
+                    <td>${results[l.result]}${l.defectReason ? `: ${esc(l.defectReason)}` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</td>
+                </tr>`).join('');
+        document.getElementById('unitModal').style.display = 'block';
+    }
+
+    toggleDefectField() {
+        const isDefect = document.getElementById('stageResult').value !== 'pass';
+        document.getElementById('stageDefectGroup').style.display = isDefect ? '' : 'none';
+        document.getElementById('stageDefect').required = isDefect;
+    }
+
+    async handleStageSubmit(e) {
+        e.preventDefault();
+        const unit = this.openedUnit;
+        const result = document.getElementById('stageResult').value;
+        if (result === 'scrap' && !(await this.confirmDialog(`${unit.serial} yaroqsiz deb yopiladi. Sarflangan material omborga qaytmaydi. Davom etilsinmi?`))) return;
+
+        let updated;
+        try {
+            updated = await this.withLoading(document.getElementById('stageSubmitBtn'), () => api.recordProductionStage(unit.id, {
+                stage: unit.currentStage, result,
+                employeeId: document.getElementById('stageEmployee').value,
+                hours: document.getElementById('stageHours').value,
+                defectReason: document.getElementById('stageDefect').value,
+                note: document.getElementById('stageNote').value.trim()
+            }));
+        } catch (err) {
+            this.showMessage('Bosqichni saqlashda xato: ' + err.message, 'error');
+            return;
+        }
+
+        if (updated.status === 'in_progress') {
+            await this.loadUnits();
+            await this.openUnit(unit.id);
+            this.showMessage(result === 'pass' ? `${unit.currentStage}-bosqich yopildi` : 'Brak qayd etildi', 'success');
+        } else {
+            document.getElementById('unitModal').style.display = 'none';
+            await this.loadProduction();
+            this.showMessage(updated.status === 'done' ? `${unit.serial} tayyor, omborga qo'shildi` : `${unit.serial} yaroqsiz deb yopildi`, 'success');
+        }
+    }
+
+    async cancelUnit(unitId) {
+        if (!this.canDelete()) {
+            this.showMessage('Faqat menejer va administratorlar bekor qila oladi', 'error');
+            return;
+        }
+        if (!(await this.confirmDialog('Dona bekor qilinadi va materiali omborga qaytadi. Davom etilsinmi?'))) return;
+        try {
+            await api.deleteProductionUnit(unitId);
+        } catch (err) {
+            this.showMessage('Bekor qilishda xato: ' + err.message, 'error');
+            return;
+        }
+        await this.loadProduction();
+        this.showMessage('Dona bekor qilindi, material omborga qaytdi', 'success');
     }
 
     async updateProductionDropdowns() {
         const products = await api.getProducts();
 
         const productionSelect = document.getElementById('productionProduct');
-        const recipeSelect = document.getElementById('productionRecipeSelect');
+        const recipeSelects = [document.getElementById('productionRecipeSelect'), document.getElementById('unitRecipe')];
         const recipeProductSelect = document.getElementById('recipeProductSelect');
 
         [productionSelect, recipeProductSelect].forEach(select => {
@@ -1650,10 +1814,10 @@ class AccountingApp {
             select.value = currentValue;
         });
 
-        if (recipeSelect) {
+        const recipes = await api.getProductionRecipes();
+        for (const recipeSelect of recipeSelects) {
             const currentValue = recipeSelect.value;
             recipeSelect.innerHTML = '<option value="">-- Tanlang --</option>';
-            const recipes = await api.getProductionRecipes();
             recipes.forEach(recipe => {
                 const option = document.createElement('option');
                 option.value = recipe.id;
@@ -2016,7 +2180,7 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(order.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${productName}</td>
+                <td title="${documentManager.esc(order.description || '').replace(/"/g, '&quot;')}">${productName}</td>
                 <td>${order.producedQuantity}</td>
                 <td>${materialSummary}</td>
                 <td title="${costTitle}"><strong>${this.formatNumber(cost)} so'm</strong></td>
@@ -2990,15 +3154,17 @@ class AccountingApp {
 
         try {
             const [clients, suppliers, products, transactions, invoices, employees,
-                productionRecipes, productionOrders, documents] = await Promise.all([
+                productionRecipes, productionOrders, documents, units] = await Promise.all([
                 api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments()
+                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits()
             ]);
             await Promise.all(documents.map(d => api.deleteDocument(d.id)));
             // Mahsulotlar avval bekor qilinadi - aks holda sotilib ketgan mahsulot buyurtmasini bekor qilib bo'lmaydi
             await Promise.all(products.map(p => api.deleteProduct(p.id)));
             await Promise.all(invoices.map(i => api.deleteInvoice(i.id)));
             await Promise.all(productionOrders.map(o => api.deleteProductionOrder(o.id)));
+            // Tayyor donalar o'z buyurtmasi bilan birga bekor bo'ladi
+            await Promise.all(units.filter(u => u.status !== 'done').map(u => api.deleteProductionUnit(u.id)));
             await Promise.all(productionRecipes.map(r => api.deleteProductionRecipe(r.id)));
             await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
             await Promise.all(employees.map(e => api.deleteEmployee(e.id)));

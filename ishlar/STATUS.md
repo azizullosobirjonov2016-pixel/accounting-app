@@ -206,6 +206,15 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Kasr miqdorlar (2.6 t) butunligicha saqlanadi
 - Qoldiqdan ortiq chiqim va sotilib ketgan mahsulotning ishlab chiqarish buyurtmasini bekor qilish 400 xato qaytaradi
 
+## 🔄 2026-12-23: seriya raqami va 8 bosqichli ishlab chiqarish
+
+- Jadvallar: `production_units` (seriya raqamli dona), `production_stage_log` (kim, necha soat, natija, brak sababi)
+- API: `GET /api/production/stages`, `GET|POST /api/production/units`, `GET|DELETE /api/production/units/:id`, `POST /api/production/units/:id/stage` (`pass` | `rework` | `scrap`)
+- Material dona ochilganda ombordan olinadi; tayyor mahsulot faqat 8-bosqich (sinov) yopilganda omborga kiradi
+- Seriya raqami `DR-YYYY-NNNN`, prefiks `serialPrefix` sozlamasida
+- Faktura va buyurtmada bir mahsulot bir necha qatorda bo'lsa, qoldiq jamlab tekshiriladi
+- Hali yo'q: zaxira nusxada (backup) donalar, sotuvda seriya raqamini tanlash, ish haqi/elektr/brakning tannarxga qo'shilishi
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.

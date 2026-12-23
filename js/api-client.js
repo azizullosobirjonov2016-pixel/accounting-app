@@ -120,6 +120,15 @@ class APIClient {
     addProductionOrder(order) { return this.request('POST', '/production/orders', order); }
     deleteProductionOrder(id) { return this.request('DELETE', `/production/orders/${id}`); }
 
+    // ==================== PRODUCTION UNITS (seriya raqami, 8 bosqich) ====================
+
+    getProductionStages() { return this.request('GET', '/production/stages'); }
+    getProductionUnits() { return this.request('GET', '/production/units'); }
+    getProductionUnit(idOrSerial) { return this.request('GET', `/production/units/${encodeURIComponent(idOrSerial)}`); }
+    addProductionUnits(batch) { return this.request('POST', '/production/units', batch); }
+    recordProductionStage(id, entry) { return this.request('POST', `/production/units/${id}/stage`, entry); }
+    deleteProductionUnit(id) { return this.request('DELETE', `/production/units/${id}`); }
+
     // ==================== EMPLOYEES ====================
 
     getEmployees() { return this.request('GET', '/employees'); }

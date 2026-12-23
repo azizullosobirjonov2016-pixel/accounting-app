@@ -79,7 +79,7 @@
         </header>
 
         <!-- Confirm Dialog Modal -->
-        <div id="confirmModal" class="modal">
+        <div id="confirmModal" class="modal" style="z-index: 1100;">
             <div class="modal-content" style="max-width: 420px;">
                 <span class="close" id="confirmModalClose">&times;</span>
                 <h3 id="confirmModalTitle">Tasdiqlash</h3>
@@ -713,8 +713,106 @@
         <div class="tab-content" id="production">
             <h2>🏭 Ishlab chiqarish</h2>
 
+            <form id="unitForm" class="form-section">
+                <h3>Seriyali ishlab chiqarish (8 bosqich)</h3>
+                <p>Har bir donaga seriya raqami beriladi va materiali ombordan olinadi. Tayyor mahsulot omborga faqat sinovdan o'tgach qo'shiladi.</p>
+                <div class="form-grid">
+                    <div>
+                        <label for="unitRecipe">Retsept:</label>
+                        <select id="unitRecipe" required>
+                            <option value="">-- Tanlang --</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="unitQuantity">Necha dona:</label>
+                        <input type="number" id="unitQuantity" min="1" max="100" step="1" value="1" required>
+                    </div>
+                    <div>
+                        <label for="unitDate">Sana:</label>
+                        <input type="date" id="unitDate" required>
+                    </div>
+                    <div>
+                        <label for="unitDescription">Izoh:</label>
+                        <input type="text" id="unitDescription" placeholder="Mijoz yoki buyurtma №">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary" id="unitSubmitBtn">Ishga tushirish</button>
+            </form>
+
+            <div class="production-list">
+                <h3>Donalar</h3>
+                <div class="filters">
+                    <input type="text" id="unitSearch" placeholder="Seriya raqami yoki mahsulot...">
+                    <select id="unitStatusFilter">
+                        <option value="in_progress">Jarayonda</option>
+                        <option value="done">Tayyor</option>
+                        <option value="scrapped">Yaroqsiz</option>
+                        <option value="">Hammasi</option>
+                    </select>
+                </div>
+                <table class="transactions-table" id="unitTable">
+                    <thead>
+                        <tr>
+                            <th>Seriya raqami</th>
+                            <th>Mahsulot</th>
+                            <th>Boshlangan</th>
+                            <th>Bosqich</th>
+                            <th>Material xarajati</th>
+                            <th>Amallar</th>
+                        </tr>
+                    </thead>
+                    <tbody id="unitTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="unitModal" class="modal">
+                <div class="modal-content" style="max-width: 760px;">
+                    <span class="close">&times;</span>
+                    <h3 id="unitModalTitle"></h3>
+                    <form id="stageForm">
+                        <h4 id="stageFormTitle"></h4>
+                        <div class="form-grid">
+                            <div>
+                                <label for="stageEmployee">Bajaruvchi:</label>
+                                <select id="stageEmployee" required></select>
+                            </div>
+                            <div>
+                                <label for="stageHours">Sarflangan soat:</label>
+                                <input type="number" id="stageHours" min="0" step="any">
+                            </div>
+                            <div>
+                                <label for="stageResult">Natija:</label>
+                                <select id="stageResult">
+                                    <option value="pass">Bajarildi, bosqich yopilsin</option>
+                                    <option value="rework">Brak: qayta ishlanadi</option>
+                                    <option value="scrap">Yaroqsiz: dona to'xtatilsin</option>
+                                </select>
+                            </div>
+                            <div id="stageDefectGroup" style="display: none;">
+                                <label for="stageDefect">Brak sababi:</label>
+                                <input type="text" id="stageDefect">
+                            </div>
+                            <div>
+                                <label for="stageNote">Izoh:</label>
+                                <input type="text" id="stageNote" placeholder="O'lchov, bayonnoma №">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="stageSubmitBtn">Saqlash</button>
+                    </form>
+                    <h4 style="margin-top: 1.5rem;">Tarix</h4>
+                    <div style="overflow-x: auto;">
+                        <table class="transactions-table">
+                            <thead>
+                                <tr><th>Vaqt</th><th>Bosqich</th><th>Bajaruvchi</th><th>Soat</th><th>Natija</th></tr>
+                            </thead>
+                            <tbody id="unitLogBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
             <form id="productionForm" class="form-section">
-                <h3>Ishlab chiqarish Buyurtmasi</h3>
+                <h3>Bosqichsiz (tezkor) ishlab chiqarish</h3>
                 <div class="form-grid">
                     <div>
                         <label>Sana:</label>
