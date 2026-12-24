@@ -249,6 +249,9 @@ Buyurtma -> sotuv (faktura) -> to'lov -> yetkazish. Hammasi `/api/sales` da:
 - `PUT /sales/:id/delivery` `{ date, address, receiver }`
 - `DELETE /sales/:id` - buyurtmani bekor qilish; sotuv `DELETE /invoices/:id`, to'lov `DELETE /transactions/:id` bilan
 
+`GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).
+`GET /products` dagi `reserved` - buyurtmalarga band miqdor. U saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi.
+
 To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir marta yoziladi.
 
 ## 🔐 Role-Based Access Control

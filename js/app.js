@@ -484,6 +484,7 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('purchaseExportBtn').addEventListener('click', () => this.exportPurchaseList());
         document.getElementById('orderForm').addEventListener('submit', (e) => this.handleAddOrder(e));
         document.getElementById('orderRows').addEventListener('input', () => this.updateOrderTotal());
         document.getElementById('addOrderRowBtn').addEventListener('click', () => this.addOrderRow());
@@ -846,7 +847,7 @@ class AccountingApp {
                     <td>${esc(this.formatCurrency(s.total, s.currency))}</td>
                     <td>${esc(this.formatCurrency(s.paid, s.currency))}</td>
                     <td>${s.remaining > 0 ? `<strong>${esc(this.formatCurrency(s.remaining, s.currency))}</strong>` : '0'}</td>
-                    <td>${this.saleStatus(s)}</td>
+                    <td>${this.saleStatus(s)}${s.material?.shortages.length ? '<br><small>⚠️ material yetmaydi</small>' : ''}</td>
                     <td><button class="btn btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.openSale('${esc(s.id)}')">Ochish</button></td>
                 </tr>`;
         }).join('') || '<tr><td colspan="8" class="empty-state">Savdo yo\'q</td></tr>';
@@ -870,6 +871,9 @@ class AccountingApp {
         document.getElementById('saleInfo').innerHTML = `
             <p>${this.saleStatus(sale)}${sale.invoice ? ` · ${esc(sale.invoice.number)}, ${esc(String(sale.invoice.date).split('T')[0])}` : ''}</p>
             ${sale.description ? `<p>${esc(sale.description)}</p>` : ''}
+            ${sale.material?.toProduce.length ? `<p>🏭 Ishlab chiqarish kerak: ${esc(this.materialText(sale.material.toProduce))}</p>` : ''}
+            ${sale.material?.shortages.length ? `<p>⚠️ <strong>Sotib olish kerak:</strong> ${esc(this.materialText(sale.material.shortages))}</p>`
+                : (sale.material?.toProduce.length ? '<p>✅ Material yetarli va band qilindi</p>' : '')}
             ${sale.invoice?.deliveredAt ? `<p>Yetkazildi: ${esc([sale.invoice.deliveredAt.split('T')[0], sale.invoice.deliveryAddress, sale.invoice.deliveredTo].filter(Boolean).join(', '))}</p>` : ''}
             <table class="transactions-table">
                 <thead><tr><th>Mahsulot</th><th>Miqdor</th><th>Narxi</th><th>Summa</th></tr></thead>
@@ -1997,7 +2001,25 @@ class AccountingApp {
         this.stages = stages;
         this.unitProductNames = new Map(products.map(p => [p.id, p.name]));
         this.renderUnits();
+        await this.loadProductionDemand();
         await this.loadUnitSummary();
+    }
+
+    async loadProductionDemand() {
+        const { toProduce } = await api.getMaterialPlan();
+        document.getElementById('demandSection').style.display = toProduce.length ? '' : 'none';
+        document.getElementById('demandTableBody').innerHTML = toProduce.map(p => `
+            <tr>
+                <td>${esc(p.name)}</td>
+                <td><strong>${esc(p.quantity)} ${esc(p.unit)}</strong></td>
+                <td>${esc(p.dueDate || '-')}</td>
+                <td>${esc(p.orders.join(', '))}</td>
+                <td>${p.missing.length ? `⚠️ Yetmaydi: ${esc(this.materialText(p.missing))}` : '✅ Band qilingan'}</td>
+            </tr>`).join('');
+    }
+
+    materialText(items) {
+        return items.map(m => `${m.name} ${m.quantity} ${m.unit}`.trim()).join(', ');
     }
 
     // Tannarx faqat menejer va administratorga ko'rinadi (server ham boshqalarga bermaydi)
@@ -4107,6 +4129,30 @@ class AccountingApp {
         await this.updateInventoryStats();
         await this.displayProducts();
         await this.updateProductDropdowns();
+        await this.loadPurchaseList();
+    }
+
+    // Ochiq buyurtmalarga yetmayotgan material
+    async loadPurchaseList() {
+        if (!['admin', 'manager', 'storekeeper', 'accountant'].includes(this.currentUser.role)) return;
+        const { purchase } = await api.getMaterialPlan();
+        this.purchaseList = purchase;
+        document.getElementById('purchaseSection').style.display = purchase.length ? '' : 'none';
+        document.getElementById('purchaseTableBody').innerHTML = purchase.map(p => `
+            <tr>
+                <td>${esc(p.name)}</td>
+                <td>${esc(p.required)} ${esc(p.unit)}</td>
+                <td>${esc(p.stock)} ${esc(p.unit)}</td>
+                <td><strong>${esc(p.quantity)} ${esc(p.unit)}</strong></td>
+                <td>${p.purchasePrice ? `${this.formatNumber(p.quantity * p.purchasePrice)} so'm` : 'narx kiritilmagan'}</td>
+                <td>${esc(p.orders.join(', '))}</td>
+            </tr>`).join('');
+        document.getElementById('purchaseTotal').textContent =
+            this.formatNumber(purchase.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0));
+    }
+
+    exportPurchaseList() {
+        excelManager.exportRows('purchase', this.purchaseList.map(p => ({ ...p, orders: p.orders.join(', ') })));
     }
 
     async updateInventoryStats() {
@@ -4249,7 +4295,7 @@ class AccountingApp {
                 <td>${esc(product.name)}</td>
                 <td>${esc(this.getCategoryLabel(product.category))}</td>
                 <td>${esc(product.unit)}</td>
-                <td><strong>${esc(product.stock)}</strong></td>
+                <td><strong>${esc(product.stock)}</strong>${product.reserved ? `<br><small>band: ${esc(product.reserved)}</small>` : ''}</td>
                 <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>
@@ -4307,7 +4353,7 @@ class AccountingApp {
                 <td>${esc(product.name)}</td>
                 <td>${esc(this.getCategoryLabel(product.category))}</td>
                 <td>${esc(product.unit)}</td>
-                <td><strong>${esc(product.stock)}</strong></td>
+                <td><strong>${esc(product.stock)}</strong>${product.reserved ? `<br><small>band: ${esc(product.reserved)}</small>` : ''}</td>
                 <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>

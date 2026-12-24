@@ -572,6 +572,7 @@ const ACCESS_RULES = [
     ['POST', /^\/products$/, [O, B, M]],
     ['PUT', /^\/products\/[^/]+$/, [O, B, M]],
     ['GET', /^\/inventory-movements$/, [F, O, B, M]],
+    ['GET', /^\/material-plan$/, [F, O, B, M]],
     ['POST', /^\/inventory-movements$/, [O, B, M]],
 
     ['GET', /^\/transactions(\/[^/]+)?$/, [S, B, M]],
@@ -938,7 +939,10 @@ app.delete('/api/suppliers/:id', authenticate, requireRole('manager', 'admin'), 
 // ==================== PRODUCTS ====================
 
 app.get('/api/products', authenticate, async (req, res) => {
-    try { res.json(await dbAll(`SELECT * FROM products ${activeOnly(req)} ORDER BY name`)); }
+    try {
+        const [rows, plan] = await Promise.all([dbAll(`SELECT * FROM products ${activeOnly(req)} ORDER BY name`), materialPlan()]);
+        res.json(rows.map(p => ({ ...p, reserved: plan.reserved.get(p.id) || 0 })));
+    }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -993,6 +997,108 @@ app.put('/api/products/:id', authenticate, async (req, res) => {
 
 app.delete('/api/products/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('products', 'Product'));
 
+// Sotuv, chiqim va dona ochish navbat bilan bajariladi: ikki sotuvchi bir vaqtda bitta seriya raqamini sotib qo'ymaydi
+// yoki bitta qarzni ikki marta to'latmaydi, bo'sh qoldiq tekshirilib ayirilguncha o'zgarmaydi. (Server bitta jarayonda ishlaydi, shuning uchun xotiradagi navbat yetarli.)
+let salesQueue = Promise.resolve();
+const locked = (handler) => (req, res) => {
+    const run = () => handler(req, res).catch(err => res.status(500).json({ error: err.message }));
+    salesQueue = salesQueue.then(run);
+    return salesQueue;
+};
+
+// ==================== MATERIALNI BAND QILISH ====================
+// Band miqdor saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi - shuning uchun buyurtma ochilsa, sotilsa,
+// bekor qilinsa yoki dona ishga tushsa, u o'zi yangilanadi. Navbat: muddati yaqin buyurtma birinchi.
+// Har bir qator avval tayyor zahiradan, keyin jarayondagi donalardan, qolgani retsept bo'yicha materialdan qoplanadi.
+const materialPlan = async () => {
+    const [orders, products, recipes, wipRows] = await Promise.all([
+        dbAll(`SELECT * FROM sales_orders WHERE cancelledAt IS NULL
+               AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.orderId = sales_orders.id AND i.cancelledAt IS NULL)
+               ORDER BY COALESCE(dueDate, '') = '', dueDate, date, number`),
+        dbAll('SELECT id, name, unit, stock, purchasePrice, cancelledAt FROM products'),
+        dbAll('SELECT finishedProductId, materials FROM production_recipes WHERE cancelledAt IS NULL ORDER BY createdAt'),
+        dbAll("SELECT productId, COUNT(*) as count FROM production_units WHERE status = 'in_progress' AND cancelledAt IS NULL GROUP BY productId")
+    ]);
+    const byId = new Map(products.map(p => [p.id, p]));
+    const info = (id) => ({ productId: id, name: (byId.get(id) || {}).name || "Noma'lum", unit: (byId.get(id) || {}).unit || '' });
+    // Bir mahsulotga bir necha retsept bo'lsa, oxirgi kiritilgani olinadi
+    const recipeOf = new Map();
+    for (const r of recipes) {
+        const materials = JSON.parse(r.materials || '[]').map(m => ({ productId: m.productId, quantity: Number(m.qtyPerUnit) }));
+        if (materials.length && materials.every(m => m.quantity > 0)) recipeOf.set(r.finishedProductId, materials);
+    }
+    const free = new Map(products.map(p => [p.id, p.cancelledAt ? 0 : Math.max(0, p.stock || 0)]));
+    const wip = new Map(wipRows.map(r => [r.productId, r.count]));
+    const reserved = new Map();
+    const produce = new Map();
+    const purchase = new Map();
+    const byOrder = new Map();
+
+    const add = (map, id, quantity) => map.set(id, roundQty((map.get(id) || 0) + quantity));
+    const takeFrom = (map, id, quantity) => {
+        const taken = Math.min(map.get(id) || 0, quantity);
+        if (taken > 0) map.set(id, roundQty(map.get(id) - taken));
+        return taken;
+    };
+    const entry = (map, id, order) => {
+        if (!map.has(id)) map.set(id, { ...info(id), quantity: 0, orders: [], dueDate: order.dueDate || '', missing: new Map() });
+        const e = map.get(id);
+        if (!e.orders.includes(order.number)) e.orders.push(order.number);
+        return e;
+    };
+    // makers - retsept zanjiri: o'zini o'zi ishlatadigan retsept cheksiz aylanmasin
+    const need = (order, own, productId, quantity, makers) => {
+        const fromStock = takeFrom(free, productId, quantity);
+        if (fromStock > 0) add(reserved, productId, fromStock);
+        let rest = roundQty(quantity - fromStock);
+        rest = roundQty(rest - takeFrom(wip, productId, rest));
+        if (rest <= 0) return;
+        const recipe = makers.includes(productId) ? null : recipeOf.get(productId);
+        if (recipe) {
+            const e = entry(produce, productId, order);
+            e.quantity = roundQty(e.quantity + rest);
+            add(own.toProduce, productId, rest);
+            recipe.forEach(m => need(order, own, m.productId, roundQty(m.quantity * rest), [...makers, productId]));
+            return;
+        }
+        const e = entry(purchase, productId, order);
+        e.quantity = roundQty(e.quantity + rest);
+        add(own.shortages, productId, rest);
+        makers.forEach(id => add(produce.get(id).missing, productId, rest));
+    };
+    const toList = (map) => [...map].map(([id, quantity]) => ({ ...info(id), quantity }));
+
+    for (const order of orders) {
+        const own = { toProduce: new Map(), shortages: new Map() };
+        JSON.parse(order.lines || '[]').forEach(l => need(order, own, l.productId, l.quantity, []));
+        byOrder.set(order.id, { toProduce: toList(own.toProduce), shortages: toList(own.shortages) });
+    }
+    return {
+        reserved, free, byOrder,
+        toProduce: [...produce.values()].map(e => ({ ...e, missing: toList(e.missing) })),
+        purchase: [...purchase.values()].map(({ missing, ...e }) => ({
+            ...e, stock: (byId.get(e.productId) || {}).stock || 0, required: roundQty(e.quantity + (reserved.get(e.productId) || 0)),
+            purchasePrice: (byId.get(e.productId) || {}).purchasePrice || 0
+        }))
+    };
+};
+
+// Band materialni omborchi va sex ustasi boshqa ishga sarflay olmaydi, rahbar va menejer oladi.
+// Buxgalterga cheklov yo'q: soliq.uz fakturalari importi yarim yo'lda to'xtab qolmasin.
+const respectsReserve = (user) => ['foreman', 'storekeeper'].includes(user.role);
+const reserveError = (plan, items) => {
+    const blocked = items.filter(i => i.quantity > (plan.free.get(i.productId) || 0) + 1e-9);
+    if (!blocked.length) return null;
+    return `Buyurtmalar uchun band: ${blocked.map(i => `"${i.name}" bo'sh qoldiq ${plan.free.get(i.productId) || 0}, so'ralgan ${i.quantity}`).join('; ')}`;
+};
+
+app.get('/api/material-plan', authenticate, async (req, res) => {
+    try {
+        const { toProduce, purchase } = await materialPlan();
+        res.json({ toProduce, purchase });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // ==================== INVENTORY MOVEMENTS ====================
 
 app.get('/api/inventory-movements', authenticate, async (req, res) => {
@@ -1009,7 +1115,7 @@ app.get('/api/inventory-movements', authenticate, async (req, res) => {
 // the sign/semantics are resolved here, mirroring the previous localStorage logic.
 // For 'in' movements an optional unitCost recomputes the product's purchasePrice as a
 // weighted-average cost (1C-style o'rtacha o'lchangan tannarx), instead of overwriting it.
-app.post('/api/inventory-movements', authenticate, async (req, res) => {
+app.post('/api/inventory-movements', authenticate, locked(async (req, res) => {
     try {
         const { productId, type, quantity, date, description, unitCost } = req.body;
         if (!productId || !type || quantity === undefined || quantity === null || quantity === '') {
@@ -1049,6 +1155,10 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
             }
         } else {
             signedQuantity = -qty;
+            if (respectsReserve(req.user) && qty <= (product.stock || 0)) {
+                const error = reserveError(await materialPlan(), [{ productId, name: product.name, quantity: qty }]);
+                if (error) return res.status(400).json({ error });
+            }
             // Tekshiruv va ayirish bitta so'rovda - bir vaqtdagi ikki chiqim ham qoldiqni manfiy qila olmaydi
             const result = await dbRun(
                 'UPDATE products SET stock = ROUND(stock - ?, 6) WHERE id = ? AND ROUND(stock - ?, 6) >= 0',
@@ -1068,7 +1178,7 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
         const updatedProduct = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [productId]);
         res.json({ movement: { id, productId, type, quantity: signedQuantity, newStock, date, description }, product: updatedProduct });
     } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}));
 
 // ==================== CURRENCIES & EXCHANGE RATES ====================
 
@@ -1207,15 +1317,6 @@ app.get('/api/invoices/:id', authenticate, async (req, res) => {
         res.json({ ...row, lineItems: JSON.parse(row.lines || '[]') });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
-
-// Sotuvga oid yozuvlar navbat bilan bajariladi: ikki sotuvchi bir vaqtda bitta seriya raqamini sotib qo'ymaydi
-// yoki bitta qarzni ikki marta to'latmaydi. (Server bitta jarayonda ishlaydi, shuning uchun xotiradagi navbat yetarli.)
-let salesQueue = Promise.resolve();
-const locked = (handler) => (req, res) => {
-    const run = () => handler(req, res).catch(err => res.status(500).json({ error: err.message }));
-    salesQueue = salesQueue.then(run);
-    return salesQueue;
-};
 
 // HF-2027-0001. Bekor qilingan yozuvning raqami qayta ishlatilmaydi.
 const nextNumber = async (table, prefix, date) => {
@@ -1363,7 +1464,8 @@ const CLIENT_PAYMENT_METHODS = { bank: "Bank o'tkazmasi", cash: 'Naqd', card: 'K
 const roundMoney = (n) => Math.round(n * 100) / 100;
 
 const listSales = async () => {
-    const [orders, invoices, payments, incomes, clients, products] = await Promise.all([
+    const [plan, orders, invoices, payments, incomes, clients, products] = await Promise.all([
+        materialPlan(),
         dbAll('SELECT * FROM sales_orders WHERE cancelledAt IS NULL'),
         dbAll('SELECT * FROM invoices WHERE cancelledAt IS NULL'),
         dbAll("SELECT * FROM transactions WHERE type = 'payment' AND cancelledAt IS NULL ORDER BY date, createdAt"),
@@ -1397,6 +1499,8 @@ const listSales = async () => {
                 id: invoice.id, number: invoice.number, date: invoice.date,
                 deliveredAt: invoice.deliveredAt || '', deliveryAddress: invoice.deliveryAddress || '', deliveredTo: invoice.deliveredTo || ''
             } : null,
+            // Ochiq buyurtma uchun nima ishlab chiqariladi va qaysi material yetmaydi
+            material: invoice ? null : plan.byOrder.get(order.id) || null,
             payments: own.map(p => ({ id: p.id, date: p.date, amount: p.amount, description: p.description }))
         };
     };
@@ -1744,7 +1848,7 @@ app.get('/api/production/units/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/production/units', authenticate, async (req, res) => {
+app.post('/api/production/units', authenticate, locked(async (req, res) => {
     try {
         const { recipeId, date, description } = req.body;
         const quantity = Number(req.body.quantity === undefined ? 1 : req.body.quantity);
@@ -1768,7 +1872,24 @@ app.post('/api/production/units', authenticate, async (req, res) => {
         }
 
         const batch = materials.map(m => ({ ...m, quantity: roundQty(m.quantity * quantity) }));
+        // Buyurtmadagi donalar o'z band materialini ishlatadi, undan ortig'i faqat bo'sh qoldiqdan ochiladi
+        let reserved = null;
+        if (respectsReserve(req.user)) {
+            const plan = await materialPlan();
+            const ordered = plan.toProduce.find(p => p.productId === product.id);
+            const extra = quantity - Math.ceil(ordered ? ordered.quantity : 0);
+            if (extra > 0) {
+                const totals = new Map();
+                materials.forEach(m => totals.set(m.productId, roundQty((totals.get(m.productId) || 0) + m.quantity * extra)));
+                const names = new Map((await dbAll('SELECT id, name FROM products')).map(p => [p.id, p.name]));
+                reserved = reserveError(plan, [...totals].map(([productId, q]) => ({ productId, name: names.get(productId), quantity: q })));
+            }
+        }
         const shortage = await takeStock(batch);
+        if (!shortage && reserved) {
+            await returnStock(batch);
+            return res.status(400).json({ error: reserved });
+        }
         if (shortage) return res.status(400).json({ error: shortage });
 
         const settings = await getSettingsObject();
@@ -1788,7 +1909,7 @@ app.post('/api/production/units', authenticate, async (req, res) => {
         }
         res.json(units);
     } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}));
 
 // Joriy bosqich natijasi. pass - keyingi bosqich ochiladi (oxirgisi bo'lsa dona omborga kiradi),
 // rework - brak qayd etiladi, bosqich ochiq qoladi, scrap - dona yaroqsiz, materiali qaytmaydi.

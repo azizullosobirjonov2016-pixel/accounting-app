@@ -211,6 +211,17 @@
                 <span class="excel-hint">Mahsulotlarni Excel fayl orqali ommaviy qo'shish yoki eksport qilish</span>
             </div>
 
+            <div id="purchaseSection" class="form-section" style="display: none; max-width: none;">
+                <h3>Xarid ro'yxati</h3>
+                <p class="excel-hint">Ochiq buyurtmalar uchun yetmayotgan material. Kirim qilinsa, ro'yxat o'zi qisqaradi.</p>
+                <table class="transactions-table">
+                    <thead><tr><th>Material</th><th>Kerak</th><th>Omborda</th><th>Sotib olish</th><th>Taxminiy summa</th><th>Buyurtmalar</th></tr></thead>
+                    <tbody id="purchaseTableBody"></tbody>
+                </table>
+                <p>Jami taxminan: <strong><span id="purchaseTotal"></span> so'm</strong></p>
+                <button type="button" class="btn btn-secondary" id="purchaseExportBtn">📤 Excel'ga eksport</button>
+            </div>
+
             <!-- Add Product Modal -->
             <div id="addProductModal" class="modal">
                 <div class="modal-content">
@@ -860,6 +871,14 @@
         <!-- PRODUCTION TAB -->
         <div class="tab-content" id="production">
             <h2>🏭 Ishlab chiqarish</h2>
+
+            <div id="demandSection" class="production-list" style="display: none;">
+                <h3>Buyurtmalar uchun ishlab chiqarish kerak</h3>
+                <table class="transactions-table">
+                    <thead><tr><th>Mahsulot</th><th>Soni</th><th>Eng yaqin muddat</th><th>Buyurtmalar</th><th>Material</th></tr></thead>
+                    <tbody id="demandTableBody"></tbody>
+                </table>
+            </div>
 
             <form id="unitForm" data-roles="foreman" class="form-section">
                 <h3>Seriyali ishlab chiqarish (8 bosqich)</h3>

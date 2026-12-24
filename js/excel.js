@@ -6,6 +6,19 @@ class ExcelManager {
     constructor() {
         // entity -> { sheetName, columns: [{ key, label, required, type }] }
         this.schemas = {
+            purchase: {
+                sheetName: "Xarid ro'yxati",
+                filePrefix: 'Xarid',
+                columns: [
+                    { key: 'name', label: 'Material', required: true, type: 'string' },
+                    { key: 'unit', label: 'Birlik', required: false, type: 'string' },
+                    { key: 'required', label: 'Buyurtmalarga kerak', required: false, type: 'number' },
+                    { key: 'stock', label: 'Omborda', required: false, type: 'number' },
+                    { key: 'quantity', label: 'Sotib olish kerak', required: false, type: 'number' },
+                    { key: 'purchasePrice', label: 'Oxirgi narx', required: false, type: 'number' },
+                    { key: 'orders', label: 'Buyurtmalar', required: false, type: 'string' }
+                ]
+            },
             products: {
                 sheetName: 'Mahsulotlar',
                 filePrefix: 'Mahsulotlar',

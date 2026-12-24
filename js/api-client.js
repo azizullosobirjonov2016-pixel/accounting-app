@@ -110,6 +110,9 @@ class APIClient {
     }
     addInventoryMovement(movement) { return this.request('POST', '/inventory-movements', movement); }
 
+    // Ochiq buyurtmalar bo'yicha: nima ishlab chiqariladi, nima sotib olinadi
+    getMaterialPlan() { return this.request('GET', '/material-plan'); }
+
     // ==================== TRANSACTIONS ====================
 
     getTransactions() { return this.request('GET', '/transactions'); }

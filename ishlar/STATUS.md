@@ -244,7 +244,14 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Mijoz to'lovi alohida tur (`payment`), daromadga qo'shilmaydi. Sotuvchi "Tranzaksiyalar"ga kirmaydi, to'lovni savdo oynasida yozadi
 - Seriya raqamli dona ikki marta sotilmaydi; sotilgan donaning ishlab chiqarish buyurtmasi bekor bo'lmaydi
 - To'lovi bor sotuv bekor bo'lmaydi: avval to'lov bekor qilinadi. Sotuv bekor bo'lsa buyurtma qayta ochiladi, avans joyida qoladi
-- Hali yo'q: buyurtma ochilganda materialni band qilish va xarid ro'yxati; bank ko'chirmasidagi kirimni savdo to'loviga bog'lash (hozir ikki marta kiritish mumkin)
+- Hali yo'q: bank ko'chirmasidagi kirimni savdo to'loviga bog'lash (hozir ikki marta kiritish mumkin)
+
+## 📌 2026-12-24: materialni band qilish
+
+- Ochiq buyurtma tayyor zahirani, keyin jarayondagi donani, qolganiga retsept bo'yicha materialni band qiladi. Navbat: muddati yaqin buyurtma birinchi
+- Ombor: "band" miqdori va "Xarid ro'yxati" (Excel). Ishlab chiqarish: buyurtmalar uchun nima yasash kerak
+- Omborchi va sex ustasi band materialni boshqa ishga sarflay olmaydi; rahbar va menejer oladi; buxgalterga cheklov yo'q (faktura importi to'xtamasin)
+- Bir mahsulotga bir necha retsept bo'lsa, oxirgisi olinadi. Tayyor drobilka band bo'lsa ham boshqa mijozga sotish mumkin, keyingi buyurtma qayta hisoblanadi
 
 ## 📞 Support
 
