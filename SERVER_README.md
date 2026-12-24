@@ -100,15 +100,11 @@ http://localhost:5000/api
 ```
 Response: `{ token, user: { id, username, name, role } }`
 
-**POST /auth/register** - Register new user
-```json
-{
-    "username": "newuser",
-    "password": "newpass",
-    "name": "Foydalanuvchi Name",
-    "role": "user"
-}
-```
+**POST /auth/register** - Birinchi administratorni yaratish (faqat baza bo'sh bo'lganda)
+
+**POST /auth/password** - O'z parolini almashtirish: `{ currentPassword, newPassword }`
+
+**GET /users**, **POST /users** `{ username, password, name, role }`, **PUT /users/:id** `{ role?, password? }` - faqat `admin`
 
 ### Clients API
 
@@ -248,14 +244,17 @@ Response: `{ token, user: { id, username, name, role } }`
 
 | Role | Permissions |
 |------|------------|
-| **user** | View data only, cannot delete |
-| **manager** | View, create, edit, delete data |
-| **admin** | Full system access, user management, settings |
+| **admin** (Rahbar) | Hammasi: narx, tannarx, foydalanuvchilar, sozlamalar, bekor qilish |
+| **foreman** (Sex ustasi) | Dona ochish, 8 bosqich, retsept, ombor qoldig'i. Narx, tannarx va oylik ko'rinmaydi |
+| **storekeeper** (Omborchi) | Mahsulot, kirim, chiqim, yetkazib beruvchilar |
+| **seller** (Sotuvchi) | Mijoz, faktura, kirim to'lovi, hujjatlar. Xarid narxi, tannarx va xarajatlar ko'rinmaydi |
+| **accountant** (Buxgalter) | To'lov, xarajat, ish haqi, hisobotlar, Excel. Mavjud narxni o'zgartira olmaydi |
+| **manager** (eski rol) | Foydalanuvchilar va sozlamalardan tashqari hammasi |
+| **user** (Kirish yo'q) | Hech narsa. Kirishni yopish uchun ham shu rol qo'yiladi |
 
-### Delete Restrictions
-- Only `manager` and `admin` roles can delete records
-- All other operations require authentication
-- Role validation enforced on server side
+- Huquqlar `server.js` dagi `ACCESS_RULES` jadvalida. Unda yozilmagan endpoint faqat `admin` ga ochiq
+- Rolga yopiq maydonlar (`HIDDEN_FIELDS`) javobdan serverda olib tashlanadi
+- Parol almashtirilsa, eski kirishlar bekor bo'ladi
 
 ---
 
@@ -450,7 +449,7 @@ accounting-app/
 
 ✅ **Multi-User Support**
 - User authentication (JWT)
-- Three role levels (user, manager, admin)
+- Five roles (rahbar, sex ustasi, omborchi, sotuvchi, buxgalter)
 - Permission-based operations
 - Session management
 - Password hashing (bcryptjs)

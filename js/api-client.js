@@ -6,9 +6,16 @@ class APIClient {
     constructor() {
         this.baseURL = localStorage.getItem('API_URL') || '/api';
         this.token = localStorage.getItem('auth_token');
+        this.deniedLists = [];
+    }
+
+    // Rolga yopiq ro'yxatlar so'ralmaydi, bo'sh deb olinadi (server baribir 403 qaytaradi)
+    setUser(user) {
+        this.deniedLists = (user && user.deniedLists) || [];
     }
 
     async request(method, endpoint, data = null) {
+        if (method === 'GET' && this.deniedLists.includes(endpoint)) return [];
         const options = {
             method,
             headers: {
@@ -48,6 +55,16 @@ class APIClient {
     async register(username, password, name, role) {
         return await this.request('POST', '/auth/register', { username, password, name, role });
     }
+
+    async changePassword(currentPassword, newPassword) {
+        const { token } = await this.request('POST', '/auth/password', { currentPassword, newPassword });
+        this.token = token;
+        localStorage.setItem('auth_token', token);
+    }
+
+    getUsers() { return this.request('GET', '/users'); }
+    addUser(user) { return this.request('POST', '/users', user); }
+    updateUser(id, updates) { return this.request('PUT', `/users/${id}`, updates); }
 
     async getMe() {
         return await this.request('GET', '/auth/me');

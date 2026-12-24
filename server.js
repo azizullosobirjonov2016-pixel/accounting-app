@@ -413,6 +413,7 @@ const initializeDatabase = () => {
             addColumnIfNotExists(table, 'cancelledBy', 'cancelledBy TEXT');
         });
         addColumnIfNotExists('transactions', 'invoiceId', 'invoiceId TEXT');
+        addColumnIfNotExists('users', 'passwordChangedAt', 'passwordChangedAt INTEGER');
         // Tannarx yozuv paytidagi stavkada saqlanadi - keyin oylik yoki tarif o'zgarsa ham o'zgarmaydi
         addColumnIfNotExists('production_stage_log', 'laborCost', 'laborCost REAL');
         addColumnIfNotExists('production_stage_log', 'energyCost', 'energyCost REAL');
@@ -497,6 +498,7 @@ const getSettingsObject = async () => {
 // ==================== AUTH MIDDLEWARE ====================
 
 const authenticate = async (req, res, next) => {
+    if (req.user) return next(); // /api uchun umumiy tekshiruvdan allaqachon o'tgan
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) {
         return res.status(401).json({ error: 'No token provided' });
@@ -505,8 +507,9 @@ const authenticate = async (req, res, next) => {
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
         // Rol tokendan emas, bazadan olinadi - o'zgartirilgan huquq darhol kuchga kiradi
-        const user = await dbGet('SELECT id, username, name, role FROM users WHERE id = ?', [decoded.userId]);
-        if (!user) return res.status(401).json({ error: 'Invalid token' });
+        const user = await dbGet('SELECT id, username, name, role, passwordChangedAt FROM users WHERE id = ?', [decoded.userId]);
+        // Parol almashsa, eski kirishlar (tokenlar) ham bekor bo'ladi
+        if (!user || decoded.iat < (user.passwordChangedAt || 0)) return res.status(401).json({ error: 'Invalid token' });
         req.user = { userId: user.id, username: user.username, name: user.name, role: user.role };
     } catch (err) {
         return res.status(401).json({ error: 'Invalid token' });
@@ -520,6 +523,88 @@ const requireRole = (...roles) => (req, res, next) => {
     }
     next();
 };
+
+// ==================== ROLLAR VA HUQUQLAR ====================
+
+const ROLES = {
+    admin: 'Rahbar', foreman: 'Sex ustasi', storekeeper: 'Omborchi', seller: 'Sotuvchi', accountant: 'Buxgalter',
+    manager: 'Menejer (eski rol)', user: "Kirish yo'q"
+};
+
+// Qoida: [metodlar, manzil, rollar]. Rahbar hammasiga kiradi. Ro'yxatda yo'q so'rov boshqalarga taqiqlanadi -
+// yangi endpoint qo'shilsa, bu yerga yozilmaguncha faqat rahbarga ochiq bo'ladi.
+const F = 'foreman', O = 'storekeeper', S = 'seller', B = 'accountant', M = 'manager';
+const ACCESS_RULES = [
+    ['GET', /^\/(company-info|currencies|exchange-rates|chart-of-accounts|settings)$/, [F, O, S, B, M]],
+    ['PUT', /^\/company-info$/, [B, M]],
+    ['POST', /^\/(currencies|exchange-rates)$/, [B, M]],
+
+    ['GET POST', /^\/clients$/, [S, B, M]],
+    ['GET PUT', /^\/clients\/[^/]+$/, [S, B, M]],
+    ['GET POST', /^\/suppliers$/, [O, B, M]],
+    ['GET PUT', /^\/suppliers\/[^/]+$/, [O, B, M]],
+
+    ['GET', /^\/products(\/[^/]+)?$/, [F, O, S, B, M]],
+    ['POST', /^\/products$/, [O, B, M]],
+    ['PUT', /^\/products\/[^/]+$/, [O, B, M]],
+    ['GET', /^\/inventory-movements$/, [F, O, B, M]],
+    ['POST', /^\/inventory-movements$/, [O, B, M]],
+
+    ['GET', /^\/transactions(\/[^/]+)?$/, [S, B, M]],
+    ['POST', /^\/transactions$/, [S, B, M]],
+    ['DELETE', /^\/transactions\/[^/]+$/, [B, M]],
+    ['GET', /^\/invoices(\/[^/]+)?$/, [S, B, M]],
+    ['POST', /^\/invoices$/, [S, B, M]],
+    ['GET', /^\/documents(\/[^/]+)?$/, [S, B, M]],
+    ['POST', /^\/documents$/, [S, B, M]],
+    ['PUT', /^\/documents\/[^/]+\/status$/, [S, B, M]],
+    ['DELETE', /^\/documents\/[^/]+$/, [B, M]],
+
+    ['GET', /^\/production\/(recipes|orders|stages|units|units\/[^/]+)$/, [F, B, M]],
+    ['POST', /^\/production\/(recipes|units|units\/[^/]+\/stage)$/, [F, M]],
+    ['PUT', /^\/production\/recipes\/[^/]+$/, [F, M]],
+    // Bosqichsiz ishlab chiqarish sinovni chetlab o'tadi - ustaga berilmaydi; buxgalterga faktura importi uchun kerak
+    ['POST', /^\/production\/orders$/, [B, M]],
+    ['GET', /^\/production\/summary$/, [B, M]],
+
+    ['GET', /^\/employees$/, [F, B, M]],
+    ['POST', /^\/employees$/, [B, M]],
+    ['PUT', /^\/employees\/[^/]+$/, [B, M]],
+    ['GET POST', /^\/payroll$/, [B, M]],
+    ['DELETE', /^\/payroll\/[^/]+$/, [B, M]],
+    ['GET', /^\/statistics$/, [B, M]],
+
+    ['DELETE', /^\/(clients|suppliers|products|invoices|employees|production\/(recipes|orders|units))\/[^/]+$/, [M]],
+    ['GET', /^\/(activity-log|backup)$/, [M]]
+];
+
+const canAccess = (role, method, pathname) => role === 'admin' || ACCESS_RULES.some(([methods, pattern, roles]) =>
+    roles.includes(role) && methods.split(' ').includes(method === 'HEAD' ? 'GET' : method) && pattern.test(pathname));
+
+// Rolga ko'rinmaydigan maydonlar har qanday javobdan, ichki ob'ektlardan ham olib tashlanadi
+const COST_FIELDS = ['materialCost', 'productionCost', 'materialCostPerUnit', 'overheadCost', 'overheadShare', 'laborCost', 'energyCost',
+    'cost', 'cogsTransaction', 'salary', 'taxRate', 'electricityPrice', 'monthlyHours', 'unitOverhead', 'productionMarkup'];
+const HIDDEN_FIELDS = {
+    foreman: new Set([...COST_FIELDS, 'purchasePrice', 'sellingPrice']),
+    storekeeper: new Set(COST_FIELDS),
+    seller: new Set([...COST_FIELDS, 'purchasePrice'])
+};
+
+// Sotuvchi ro'yxatlarda faqat o'ziga tegishlisini ko'radi: kirimlar, mijoz tranzaksiyalari va mijoz hujjatlari
+// (xarid fakturasi va ishlab chiqarish dalolatnomasida tannarx bor)
+const SELLER_DOCUMENTS = "(COALESCE(supplierId, '') = '' AND COALESCE(meta, '') NOT LIKE '%production-certificate%')";
+const rowScope = (req, table) => {
+    if (req.user.role !== 'seller') return '1 = 1';
+    return { transactions: "(type = 'income' OR COALESCE(clientId, '') != '')", documents: SELLER_DOCUMENTS }[table];
+};
+
+// Interfeys taqiqlangan ro'yxatlarni so'ramasligi uchun: kirishda foydalanuvchi bilan birga yuboriladi
+const LIST_PATHS = ['/clients', '/suppliers', '/products', '/inventory-movements', '/transactions', '/invoices', '/documents',
+    '/production/recipes', '/production/orders', '/production/units', '/employees', '/payroll'];
+const userInfo = (user) => ({
+    id: user.id, username: user.username, name: user.name, role: user.role, roleName: ROLES[user.role] || user.role,
+    deniedLists: LIST_PATHS.filter(p => !canAccess(user.role, 'GET', p))
+});
 
 // ==================== ACTIVITY LOG (Sayt harakatlari tarixi) ====================
 // Har bir muvaffaqiyatli yozuv/o'zgartirish/o'chirish (/api/... ostidagi POST/PUT/DELETE)
@@ -583,56 +668,58 @@ app.use((req, res, next) => {
     next();
 });
 
+// Hamma /api so'rovlari uchun yagona tekshiruv (kirish va ro'yxatdan o'tishdan tashqari)
+app.use('/api', (req, res, next) => {
+    if (['/auth/login', '/auth/register'].includes(req.path.toLowerCase().replace(/\/$/, ''))) return next();
+    authenticate(req, res, () => {
+        const { role } = req.user;
+        const pathname = req.path.replace(/\/$/, '');
+        const ownAccount = ['/auth/me', '/auth/password'].includes(pathname);
+        if (!ownAccount && !canAccess(role, req.method, pathname)) {
+            return res.status(403).json({ error: "Bu amal uchun huquqingiz yo'q" });
+        }
+        const hidden = HIDDEN_FIELDS[role];
+        if (hidden) {
+            const send = res.json.bind(res);
+            res.json = (body) => send(JSON.parse(JSON.stringify(body, (key, value) => (hidden.has(key) ? undefined : value))));
+        }
+        next();
+    });
+});
+
 // ==================== AUTH ENDPOINTS ====================
 
-// Register user. Bootstrap: if no users exist yet, the first call is unauthenticated
-// and always creates an admin. After that, only an authenticated admin may register users.
-app.post('/api/auth/register', async (req, res) => {
+const createUser = async ({ username, password, name, role }) => {
+    if (typeof username !== 'string' || typeof name !== 'string' || !username.trim() || !name.trim()) {
+        return { status: 400, error: 'Ism va loginni kiriting' };
+    }
+    if (!isValidPassword(password)) return { status: 400, error: PASSWORD_RULE };
+    if (!Object.hasOwn(ROLES, role)) return { status: 400, error: "Bunday rol yo'q" };
+    const id = randomUUID();
     try {
-        const { username, password, name } = req.body;
-        let { role } = req.body;
-
-        if (!username || !password || !name) {
-            return res.status(400).json({ error: 'Missing required fields' });
-        }
-
-        if (typeof password !== 'string' || password.length < 8) {
-            return res.status(400).json({ error: "Parol kamida 8 belgidan iborat bo'lsin" });
-        }
-
-        const userCount = await dbGet('SELECT COUNT(*) as count FROM users');
-        const isBootstrap = userCount.count === 0;
-
-        if (isBootstrap) {
-            role = 'admin';
-        } else {
-            const token = req.headers.authorization?.split(' ')[1];
-            if (!token) return res.status(401).json({ error: 'No token provided' });
-            let caller;
-            try {
-                const decoded = jwt.verify(token, JWT_SECRET);
-                caller = await dbGet('SELECT role FROM users WHERE id = ?', [decoded.userId]);
-            } catch (e) {
-                return res.status(401).json({ error: 'Invalid token' });
-            }
-            if (!caller || caller.role !== 'admin') {
-                return res.status(403).json({ error: 'Only admins can register new users' });
-            }
-            role = role || 'user';
-        }
-
-        const hashedPassword = bcrypt.hashSync(password, 10);
-        const userId = randomUUID();
-
         await dbRun(
             'INSERT INTO users (id, username, password, name, role, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
-            [userId, username, hashedPassword, name, role, new Date().toISOString()]
+            [id, username.trim(), await bcrypt.hash(password, 10), name.trim(), role, new Date().toISOString()]
         );
-        res.json({ message: 'User registered successfully', userId, role, bootstrap: isBootstrap });
     } catch (err) {
-        console.error('Registration error:', err);
-        res.status(400).json({ error: 'User already exists or invalid data' });
+        if (err.code === 'SQLITE_CONSTRAINT') return { status: 400, error: 'Bu login band' };
+        throw err;
     }
+    return { user: { id, username: username.trim(), name: name.trim(), role } };
+};
+const PASSWORD_RULE = "Parol kamida 8 belgidan iborat bo'lsin";
+const isValidPassword = (password) => typeof password === 'string' && password.length >= 8;
+
+// Faqat birinchi administrator uchun (baza bo'sh bo'lganda). Keyingi foydalanuvchilarni rahbar /api/users orqali qo'shadi.
+app.post('/api/auth/register', async (req, res) => {
+    try {
+        const { count } = await dbGet('SELECT COUNT(*) as count FROM users');
+        if (count > 0) return res.status(403).json({ error: "Yangi foydalanuvchini rahbar Sozlamalar bo'limida qo'shadi" });
+        const { username, password, name } = req.body;
+        const result = await createUser({ username, password, name, role: 'admin' });
+        if (result.error) return res.status(result.status).json({ error: result.error });
+        res.json({ message: 'User registered successfully', userId: result.user.id, role: 'admin', bootstrap: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // Parolni tanlab ko'rishga qarshi: bitta IP + login uchun 15 daqiqada 10 ta xato urinish
@@ -645,6 +732,8 @@ setInterval(() => {
 }, LOGIN_WINDOW_MS).unref();
 // Mavjud bo'lmagan login ham shuncha vaqt olsin - javob tezligidan login borligi bilinmaydi
 const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
+
+const signToken = (userId) => jwt.sign({ userId }, JWT_SECRET, { expiresIn: '24h' });
 
 // Login
 app.post('/api/auth/login', async (req, res) => {
@@ -670,20 +759,69 @@ app.post('/api/auth/login', async (req, res) => {
         if (!user || !passwordMatch) return res.status(401).json({ error: 'Invalid credentials' });
         loginFailures.delete(key);
 
-        const token = jwt.sign(
-            { userId: user.id, username: user.username, role: user.role, name: user.name },
-            JWT_SECRET,
-            { expiresIn: '24h' }
-        );
-        res.json({ token, user: { id: user.id, username: user.username, name: user.name, role: user.role } });
+        const token = signToken(user.id);
+        res.json({ token, user: userInfo(user) });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // Restore session info from a stored token (used on page reload)
 app.get('/api/auth/me', authenticate, async (req, res) => {
-    const user = await dbGet('SELECT id, username, name, role FROM users WHERE id = ?', [req.user.userId]);
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json({ user });
+    res.json({ user: userInfo({ ...req.user, id: req.user.userId }) });
+});
+
+const setPassword = async (userId, password) => dbRun('UPDATE users SET password = ?, passwordChangedAt = ? WHERE id = ?',
+    [await bcrypt.hash(password, 10), Math.floor(Date.now() / 1000), userId]);
+
+// O'z parolini almashtirish
+app.post('/api/auth/password', authenticate, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+        if (!isValidPassword(newPassword)) return res.status(400).json({ error: PASSWORD_RULE });
+        const user = await dbGet('SELECT password FROM users WHERE id = ?', [req.user.userId]);
+        if (typeof currentPassword !== 'string' || !(await bcrypt.compare(currentPassword, user.password))) {
+            return res.status(400).json({ error: "Hozirgi parol noto'g'ri" });
+        }
+        await setPassword(req.user.userId, newPassword);
+        res.json({ token: signToken(req.user.userId) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// ==================== FOYDALANUVCHILAR (faqat rahbar) ====================
+
+app.get('/api/users', authenticate, requireRole('admin'), async (req, res) => {
+    try {
+        const users = await dbAll('SELECT id, username, name, role, createdAt FROM users ORDER BY name');
+        res.json({ roles: ROLES, users });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/users', authenticate, requireRole('admin'), async (req, res) => {
+    try {
+        const result = await createUser(req.body);
+        if (result.error) return res.status(result.status).json({ error: result.error });
+        res.json(result.user);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Rol va (ixtiyoriy) yangi parol. Kirishni yopish - "user" roli.
+app.put('/api/users/:id', authenticate, requireRole('admin'), async (req, res) => {
+    try {
+        const { role, password } = req.body;
+        const user = await dbGet('SELECT id, username, name, role FROM users WHERE id = ?', [req.params.id]);
+        if (!user) return res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
+        if (role !== undefined && !Object.hasOwn(ROLES, role)) return res.status(400).json({ error: "Bunday rol yo'q" });
+        if (password !== undefined && !isValidPassword(password)) return res.status(400).json({ error: PASSWORD_RULE });
+        if (role !== undefined && role !== user.role) {
+            // Shart so'rovning o'zida: tizim rahbarsiz qolmaydi
+            const changed = await dbRun(
+                `UPDATE users SET role = ? WHERE id = ? AND (? = 'admin' OR EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND id != ?))`,
+                [role, user.id, role, user.id]
+            );
+            if (changed.changes === 0) return res.status(400).json({ error: "Oxirgi rahbarning rolini o'zgartirib bo'lmaydi" });
+        }
+        if (password !== undefined) await setPassword(user.id, password);
+        res.json({ id: user.id, username: user.username, name: user.name, role: role || user.role });
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ==================== CLIENTS ====================
@@ -781,7 +919,8 @@ app.get('/api/products/:id', authenticate, async (req, res) => {
 
 app.post('/api/products', authenticate, async (req, res) => {
     try {
-        const { name, category, unit, purchasePrice, sellingPrice, minStock, default_currency } = req.body;
+        const { name, category, unit, minStock, default_currency } = req.body;
+        const { purchasePrice, sellingPrice } = req.user.role === 'storekeeper' ? {} : req.body;
         if (!name) return res.status(400).json({ error: 'name is required' });
         const id = randomUUID();
         const createdAt = new Date().toISOString();
@@ -794,13 +933,25 @@ app.post('/api/products', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Kartochkadagi narxni faqat rahbar (va eski menejer roli) o'zgartiradi. Yangi mahsulotni omborchi narxsiz ochadi,
+// xarid narxi kirim hujjatidan hisoblanadi.
+const canSetPrice = (user) => ['admin', 'manager'].includes(user.role);
+
 app.put('/api/products/:id', authenticate, async (req, res) => {
     try {
-        const { name, category, unit, purchasePrice, sellingPrice, minStock, default_currency } = req.body;
+        const { name, category, unit, minStock, default_currency } = req.body;
         if (!name) return res.status(400).json({ error: 'name is required' });
+        const current = await dbGet('SELECT purchasePrice, sellingPrice FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
+        if (!current) return res.status(404).json({ error: 'Product not found' });
+        const priceOf = (key) => (req.body[key] === undefined ? current[key] || 0 : Number(req.body[key]) || 0);
+        const purchasePrice = priceOf('purchasePrice');
+        const sellingPrice = priceOf('sellingPrice');
+        if (!canSetPrice(req.user) && (purchasePrice !== (current.purchasePrice || 0) || sellingPrice !== (current.sellingPrice || 0))) {
+            return res.status(403).json({ error: "Narxni faqat rahbar o'zgartira oladi" });
+        }
         await dbRun(
             `UPDATE products SET name = ?, category = ?, unit = ?, purchasePrice = ?, sellingPrice = ?, minStock = ?, default_currency = ? WHERE id = ?`,
-            [name, category || '', unit || 'dona', purchasePrice || 0, sellingPrice || 0, minStock || 0, default_currency || BASE_CURRENCY, req.params.id]
+            [name, category || '', unit || 'dona', purchasePrice, sellingPrice, minStock || 0, default_currency || BASE_CURRENCY, req.params.id]
         );
         const row = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         res.json(row);
@@ -830,6 +981,10 @@ app.post('/api/inventory-movements', authenticate, async (req, res) => {
         const { productId, type, quantity, date, description, unitCost } = req.body;
         if (!productId || !type || quantity === undefined || quantity === null || quantity === '') {
             return res.status(400).json({ error: 'productId, type and quantity are required' });
+        }
+        // Qoldiqni qo'lda to'g'rilash kamomadni yashirishi mumkin - faqat rahbar va menejer
+        if (type === 'adjust' && !canSetPrice(req.user)) {
+            return res.status(403).json({ error: "Zahirani faqat rahbar tuzata oladi. Kirim yoki chiqim qiling" });
         }
         // Kasr miqdor (kg, t, m) butunligicha saqlanadi. 'adjust' uchun 0 ham to'g'ri qiymat.
         const qty = Number(quantity);
@@ -891,7 +1046,7 @@ app.get('/api/currencies', authenticate, (req, res) => {
     });
 });
 
-app.post('/api/currencies', authenticate, requireRole('admin', 'manager'), (req, res) => {
+app.post('/api/currencies', authenticate, (req, res) => {
     const { code, name, symbol } = req.body;
     if (!code) return res.status(400).json({ error: 'Currency code required' });
     db.run('INSERT OR REPLACE INTO currencies (code, name, symbol) VALUES (?, ?, ?)', [code, name, symbol], function (err) {
@@ -928,7 +1083,7 @@ app.get('/api/exchange-rates', authenticate, (req, res) => {
     }
 });
 
-app.post('/api/exchange-rates', authenticate, requireRole('admin', 'manager'), (req, res) => {
+app.post('/api/exchange-rates', authenticate, (req, res) => {
     const { from_currency, to_currency, rate, date, source } = req.body;
     if (!from_currency || !to_currency || !rate) return res.status(400).json({ error: 'from_currency, to_currency and rate are required' });
     const d = date || new Date().toISOString();
@@ -941,13 +1096,13 @@ app.post('/api/exchange-rates', authenticate, requireRole('admin', 'manager'), (
 // ==================== TRANSACTIONS ====================
 
 app.get('/api/transactions', authenticate, async (req, res) => {
-    try { res.json(await dbAll(`SELECT * FROM transactions ${activeOnly(req)} ORDER BY date DESC`)); }
+    try { res.json(await dbAll(`SELECT * FROM (SELECT * FROM transactions ${activeOnly(req)}) WHERE ${rowScope(req, 'transactions')} ORDER BY date DESC`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/transactions/:id', authenticate, async (req, res) => {
     try {
-        const row = await dbGet('SELECT * FROM transactions WHERE id = ?', [req.params.id]);
+        const row = await dbGet(`SELECT * FROM transactions WHERE id = ? AND ${rowScope(req, 'transactions')}`, [req.params.id]);
         if (!row) return res.status(404).json({ error: 'Transaction not found' });
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -993,12 +1148,15 @@ app.post('/api/transactions', authenticate, async (req, res) => {
         if (!type || amount === undefined || isNaN(parseFloat(amount))) {
             return res.status(400).json({ error: 'type and amount are required' });
         }
+        if (req.user.role === 'seller' && type !== 'income') {
+            return res.status(403).json({ error: "Sotuvchi faqat mijozdan tushgan to'lovni kirita oladi" });
+        }
         const result = await insertTransaction({ date, clientId, supplierId, type, category, description, amount: parseFloat(amount), status, currency, rate });
         res.json(result);
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/transactions/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('transactions', 'Transaction'));
+app.delete('/api/transactions/:id', authenticate, cancelHandler('transactions', 'Transaction'));
 
 // ==================== INVOICES (Savdo hujjatlari) ====================
 
@@ -1275,7 +1433,7 @@ const plannedCost = async (unit, settings) => {
     return cost;
 };
 
-const canSeeCost = (user) => ['manager', 'admin'].includes(user.role);
+const canSeeCost = (user) => ['manager', 'admin', 'accountant'].includes(user.role);
 
 const formatUnit = (u) => ({ ...u, materials: JSON.parse(u.materials || '[]') });
 
@@ -1303,7 +1461,7 @@ app.get('/api/production/units', authenticate, async (req, res) => {
 });
 
 // Oy bo'yicha natija (completedAt bo'yicha): chiqarish, brak foizi, o'rtacha haqiqiy tannarx
-app.get('/api/production/summary', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+app.get('/api/production/summary', authenticate, async (req, res) => {
     try {
         const month = req.query.month || new Date().toISOString().slice(0, 7);
         if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: "Oy YYYY-MM ko'rinishida bo'lishi kerak" });
@@ -1550,7 +1708,7 @@ app.post('/api/payroll', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/payroll/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+app.delete('/api/payroll/:id', authenticate, async (req, res) => {
     try {
         const outcome = await cancelRecord('payroll_records', req.params.id, req.user);
         if (outcome === 'missing') return res.status(404).json({ error: 'Payroll record not found' });
@@ -1606,13 +1764,13 @@ app.put('/api/company-info', authenticate, async (req, res) => {
 // ==================== DOCUMENTS (shartnoma, akt, ishonchnoma, kassa order) ====================
 
 app.get('/api/documents', authenticate, async (req, res) => {
-    try { res.json(await dbAll(`SELECT * FROM documents ${activeOnly(req)} ORDER BY createdAt DESC`)); }
+    try { res.json(await dbAll(`SELECT * FROM (SELECT * FROM documents ${activeOnly(req)}) WHERE ${rowScope(req, 'documents')} ORDER BY createdAt DESC`)); }
     catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/documents/:id', authenticate, async (req, res) => {
     try {
-        const row = await dbGet('SELECT * FROM documents WHERE id = ?', [req.params.id]);
+        const row = await dbGet(`SELECT * FROM documents WHERE id = ? AND ${rowScope(req, 'documents')}`, [req.params.id]);
         if (!row) return res.status(404).json({ error: 'Document not found' });
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -1639,7 +1797,8 @@ app.put('/api/documents/:id/status', authenticate, async (req, res) => {
         if (!DOCUMENT_STATUSES.includes(status)) {
             return res.status(400).json({ error: `status quyidagilardan biri bo'lishi kerak: ${DOCUMENT_STATUSES.join(', ')}` });
         }
-        await dbRun('UPDATE documents SET status = ? WHERE id = ?', [status, req.params.id]);
+        const updated = await dbRun(`UPDATE documents SET status = ? WHERE id = ? AND ${rowScope(req, 'documents')}`, [status, req.params.id]);
+        if (updated.changes === 0) return res.status(404).json({ error: 'Document not found' });
         res.json({ id: req.params.id, status });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });

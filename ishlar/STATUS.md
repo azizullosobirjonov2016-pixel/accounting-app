@@ -10,7 +10,7 @@
 | TASK-4 | app.js Server Mode | ✅ Tugallandi | 🔴 HIGH | 100% |
 | TASK-5 | Password Encryption | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-6 | Error Handling | 🟡 Chala | 🟡 MEDIUM | 70% |
-| TASK-7 | RBAC | ✅ Tugallandi | 🟡 MEDIUM | 90% |
+| TASK-7 | RBAC | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-8 | .env Config | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-9 | Settings UI | ✅ Tugallandi | 🟡 MEDIUM | 90% |
 | TASK-10 | Unit Tests | 🔴 Boshlanmagan | 🟢 LOW | 0% |
@@ -230,6 +230,14 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Login: 15 daqiqada 10 ta xato urinish; parol kamida 8 belgi
 - Foydalanuvchi matni `esc()` orqali, saqlangan hujjat HTML'i `sanitize()` orqali chiqadi; CSP va boshqa sarlavhalar; CORS sukut bo'yicha yopiq
 - Kunlik zaxira `backups/` da, 30 nusxa. HTTPS (Caddy) va tiklash: `SERVER_README.md`
+
+## 👥 2026-12-24: 5 ta rol
+
+- Rahbar (`admin`), sex ustasi (`foreman`), omborchi (`storekeeper`), sotuvchi (`seller`), buxgalter (`accountant`). Jadval: `SERVER_README.md`
+- Huquq bitta joyda: `server.js` dagi `ACCESS_RULES`; ro'yxatda yo'q endpoint faqat rahbarga ochiq
+- Narx, tannarx va oylik ruxsati yo'q rolga serverdan umuman yuborilmaydi
+- Sozlamalar → Foydalanuvchilar: qo'shish, rol, yangi parol. Har kim o'z parolini yuqoridagi "Parol" tugmasidan almashtiradi
+- Eski `user` rolidagilar endi hech narsa ko'rmaydi: rahbar ularga rol berishi kerak
 
 ## 📞 Support
 

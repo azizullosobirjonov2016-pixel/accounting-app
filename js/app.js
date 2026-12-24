@@ -27,21 +27,125 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
+        await this.startApp();
+    }
+
+    async startApp() {
+        api.setUser(this.currentUser);
         this.showMainApp();
         this.setupEventListeners();
         this.updateUserDisplay();
+        this.applyRole();
+        const [firstTab] = this.allowedTabs();
+        if (!firstTab) return;
         await this.updateHeaderOrgName();
         await this.loadCurrencies();
-        await this.loadDashboard();
+        await this.switchTab(firstTab);
         await this.updateClientDropdowns();
         await this.updateSupplierDropdowns();
     }
 
-    // Role-based UI checks - based on the JWT session restored via /api/auth/me
-    canAccess(requiredRole) {
-        if (!this.currentUser) return false;
-        const roleHierarchy = { user: 1, manager: 2, admin: 3 };
-        return (roleHierarchy[this.currentUser.role] || 0) >= (roleHierarchy[requiredRole] || 0);
+    // ROLLAR. Bu yerda faqat ko'rinish boshqariladi, haqiqiy tekshiruv serverda (ACCESS_RULES).
+    allowedTabs() {
+        const all = [...document.querySelectorAll('.nav-btn')].map(b => b.dataset.tab);
+        const byRole = {
+            admin: all,
+            manager: all,
+            foreman: ['production', 'inventory'],
+            storekeeper: ['inventory', 'suppliers'],
+            seller: ['clients', 'inventory', 'transactions', 'sales', 'documents'],
+            accountant: all.filter(t => !['activity', 'settings'].includes(t))
+        };
+        return byRole[this.currentUser.role] || [];
+    }
+
+    applyRole() {
+        const { role } = this.currentUser;
+        const tabs = this.allowedTabs();
+        document.body.dataset.role = role;
+        document.querySelectorAll('.nav-btn').forEach(b => { b.style.display = tabs.includes(b.dataset.tab) ? '' : 'none'; });
+        // data-roles="..." - element faqat shu rollarga (rahbar va menejerga har doim) ko'rinadi
+        document.querySelectorAll('[data-roles]').forEach(el => {
+            const roles = el.dataset.roles.split(' ').filter(Boolean);
+            const visible = role === 'admin' || (role === 'manager' && !roles.includes('admin')) || roles.includes(role);
+            // Formalar kodga kerak, shuning uchun yashiriladi; <option> esa yashirilmaydi, olib tashlanadi
+            if (!visible) el.tagName === 'OPTION' ? el.remove() : el.classList.add('role-hidden');
+        });
+        if (tabs.length === 0) {
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            document.getElementById('noAccess').style.display = '';
+        }
+        if (role === 'admin') this.loadUsers();
+    }
+
+    canSeeCost() {
+        return ['admin', 'manager', 'accountant'].includes(this.currentUser?.role);
+    }
+
+    // FOYDALANUVCHILAR (faqat rahbar)
+    async loadUsers() {
+        const { roles, users } = await api.getUsers();
+        const options = (selected) => Object.entries(roles)
+            // Eski rol yangi odamga taklif qilinmaydi, faqat hozir shu rolda turganda ko'rinadi
+            .filter(([key]) => key !== 'manager' || selected === 'manager')
+            .map(([key, label]) => `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(label)}</option>`).join('');
+        document.getElementById('newUserRole').innerHTML = options('seller');
+        document.getElementById('usersTableBody').innerHTML = users.map(u => `
+            <tr>
+                <td>${esc(u.name)}</td>
+                <td>${esc(u.username)}</td>
+                <td><select aria-label="${esc(u.name)} roli" onchange="app.changeUserRole('${esc(u.id)}', this.value)">${options(u.role)}</select></td>
+                <td><button class="btn btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.openPasswordModal('${esc(u.id)}')">Yangi parol</button></td>
+            </tr>`).join('');
+    }
+
+    async handleAddUser(e) {
+        e.preventDefault();
+        const value = (id) => document.getElementById(id).value;
+        try {
+            await api.addUser({ name: value('newUserName'), username: value('newUserUsername'), password: value('newUserPassword'), role: value('newUserRole') });
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('userForm').reset();
+        await this.loadUsers();
+        this.showMessage('Foydalanuvchi qo\'shildi', 'success');
+    }
+
+    async changeUserRole(id, role) {
+        try {
+            await api.updateUser(id, { role });
+            if (id === this.currentUser.id) { location.reload(); return; }
+            this.showMessage('Rol o\'zgartirildi', 'success');
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+        }
+        await this.loadUsers();
+    }
+
+    // userId berilsa - rahbar boshqa odamga yangi parol qo'yadi, berilmasa - o'z parolini almashtiradi
+    openPasswordModal(userId = null) {
+        this.passwordUserId = userId === this.currentUser.id ? null : userId;
+        document.getElementById('passwordForm').reset();
+        const own = !this.passwordUserId;
+        document.getElementById('currentPasswordGroup').style.display = own ? '' : 'none';
+        document.getElementById('currentPassword').required = own;
+        document.getElementById('passwordModal').style.display = 'block';
+    }
+
+    async handlePasswordSubmit(e) {
+        e.preventDefault();
+        const newPassword = document.getElementById('newPassword').value;
+        try {
+            if (this.passwordUserId) await api.updateUser(this.passwordUserId, { password: newPassword });
+            else await api.changePassword(document.getElementById('currentPassword').value, newPassword);
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('passwordModal').style.display = 'none';
+        this.showMessage('Parol almashtirildi', 'success');
     }
 
     canDelete() {
@@ -314,14 +418,7 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
-        this.showMainApp();
-        this.setupEventListeners();
-        this.updateUserDisplay();
-        await this.updateHeaderOrgName();
-        await this.loadCurrencies();
-        await this.loadDashboard();
-        await this.updateClientDropdowns();
-        await this.updateSupplierDropdowns();
+        await this.startApp();
     }
 
     async handleBootstrapRegister(e) {
@@ -348,14 +445,7 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
-        this.showMainApp();
-        this.setupEventListeners();
-        this.updateUserDisplay();
-        await this.updateHeaderOrgName();
-        await this.loadCurrencies();
-        await this.loadDashboard();
-        await this.updateClientDropdowns();
-        await this.updateSupplierDropdowns();
+        await this.startApp();
     }
 
     showMainApp() {
@@ -367,7 +457,7 @@ class AccountingApp {
             const userDisplay = document.getElementById('userDisplay');
             const logoutBtn = document.getElementById('logoutBtn');
             if (userDisplay) {
-                userDisplay.innerHTML = `👤 ${esc(this.currentUser.name)} (${esc(this.currentUser.role)})`;
+                userDisplay.innerHTML = `👤 ${esc(this.currentUser.name)} (${esc(this.currentUser.roleName || this.currentUser.role)})`;
             }
             if (logoutBtn) {
                 logoutBtn.addEventListener('click', () => this.handleLogout());
@@ -393,6 +483,9 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('userForm').addEventListener('submit', (e) => this.handleAddUser(e));
+        document.getElementById('passwordForm').addEventListener('submit', (e) => this.handlePasswordSubmit(e));
+        document.getElementById('changePasswordBtn').addEventListener('click', () => this.openPasswordModal());
         document.getElementById('settingsForm').addEventListener('submit', (e) => this.handleSaveSettings(e));
         // Currency admin forms (if present)
         if (document.getElementById('currencyForm')) {
@@ -426,6 +519,7 @@ class AccountingApp {
             closeBtn.addEventListener('click', () => {
                 document.getElementById('addProductModal').style.display = 'none';
                 document.getElementById('unitModal').style.display = 'none';
+                document.getElementById('passwordModal').style.display = 'none';
                 document.getElementById('stockMovementModal').style.display = 'none';
             });
         });
@@ -448,7 +542,7 @@ class AccountingApp {
                 document.getElementById('confirmModalCancel').click();
                 return;
             }
-            ['addProductModal', 'stockMovementModal', 'unitModal'].forEach(id => {
+            ['addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal'].forEach(id => {
                 const modal = document.getElementById(id);
                 if (modal && modal.style.display === 'block') modal.style.display = 'none';
             });
@@ -572,6 +666,7 @@ class AccountingApp {
     }
 
     switchTab(tabName) {
+        if (!this.allowedTabs().includes(tabName)) return;
         // Hide all tabs
         document.querySelectorAll('.tab-content').forEach(tab => {
             tab.classList.remove('active');
@@ -1185,7 +1280,7 @@ class AccountingApp {
     }
 
     async deletePayrollRecord(id) {
-        if (!this.canDelete()) {
+        if (!this.canSeeCost()) {
             this.showMessage('Faqat menejeri va administratorlar o\'chira oladi', 'error');
             return;
         }
@@ -1660,8 +1755,8 @@ class AccountingApp {
     async loadUnitSummary() {
         const section = document.getElementById('unitSummarySection');
         const month = document.getElementById('unitMonth').value;
-        section.style.display = this.canDelete() ? '' : 'none';
-        if (!this.canDelete() || !month) return;
+        section.style.display = this.canSeeCost() ? '' : 'none';
+        if (!this.canSeeCost() || !month) return;
         const s = await api.getProductionSummary(month);
         const money = (v) => `${this.formatNumber(v)} so'm`;
         document.getElementById('unitSummary').innerHTML = `
@@ -2368,7 +2463,7 @@ class AccountingApp {
     }
 
     async deleteTransaction(transId) {
-        if (!this.canDelete()) {
+        if (!this.canSeeCost()) {
             this.showMessage('Faqat menejeri va administratorlar o\'chira oladi', 'error');
             return;
         }
@@ -3793,8 +3888,11 @@ class AccountingApp {
             category: document.getElementById('productCategory').value,
             unit: document.getElementById('productUnit').value,
             minStock: parseFloat(document.getElementById('minStock').value) || 10,
-            purchasePrice: parseFloat(document.getElementById('purchasePrice').value) || 0,
-            sellingPrice: parseFloat(document.getElementById('sellingPrice').value) || 0,
+            // Narxni rahbar qo'yadi; boshqalarda maydon yashirin, server eski narxni saqlaydi
+            ...(this.canDelete() && {
+                purchasePrice: parseFloat(document.getElementById('purchasePrice').value) || 0,
+                sellingPrice: parseFloat(document.getElementById('sellingPrice').value) || 0
+            }),
             default_currency: selectedCurrency || defaultCurrency
         };
 

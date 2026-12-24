@@ -74,6 +74,7 @@
             </div>
             <div class="header-user" id="headerUser" style="display: flex; align-items: center; gap: 10px;">
                 <span id="userDisplay" style="font-size: 14px; color: #666;"></span>
+                <button id="changePasswordBtn" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;">Parol</button>
                 <button id="logoutBtn" class="btn btn-danger" style="padding: 5px 10px; font-size: 12px;">Chiqish</button>
             </div>
         </header>
@@ -89,6 +90,28 @@
                     <button type="button" class="btn btn-danger" id="confirmModalOk">Ha, davom etish</button>
                 </div>
             </div>
+        </div>
+
+        <div id="passwordModal" class="modal">
+            <div class="modal-content" style="max-width: 420px;">
+                <span class="close">&times;</span>
+                <h3>Parolni almashtirish</h3>
+                <form id="passwordForm">
+                    <div id="currentPasswordGroup">
+                        <label for="currentPassword">Hozirgi parol:</label>
+                        <input type="password" id="currentPassword" autocomplete="current-password">
+                    </div>
+                    <div>
+                        <label for="newPassword">Yangi parol (kamida 8 belgi):</label>
+                        <input type="password" id="newPassword" minlength="8" autocomplete="new-password" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="margin-top: 1rem;">Saqlash</button>
+                </form>
+            </div>
+        </div>
+
+        <div id="noAccess" class="empty-state" style="display: none;">
+            <p>Sizga hali rol berilmagan. Rahbarga murojaat qiling.</p>
         </div>
 
         <!-- DASHBOARD TAB -->
@@ -173,16 +196,16 @@
             </div>
 
             <div class="inventory-actions">
-                <button class="btn btn-primary" id="addProductBtn">Yangi Mahsulot Qo'shish</button>
-                <button class="btn btn-secondary" id="stockInBtn">Kirim (Ombor Kirimi)</button>
-                <button class="btn btn-secondary" id="stockOutBtn">Chiqim (Ombor Chiqimi)</button>
-                <button class="btn btn-info" id="adjustStockBtn">Zahira Tuzatish</button>
+                <button class="btn btn-primary" id="addProductBtn" data-roles="storekeeper accountant">Yangi Mahsulot Qo'shish</button>
+                <button class="btn btn-secondary" id="stockInBtn" data-roles="storekeeper accountant">Kirim (Ombor Kirimi)</button>
+                <button class="btn btn-secondary" id="stockOutBtn" data-roles="storekeeper accountant">Chiqim (Ombor Chiqimi)</button>
+                <button class="btn btn-info" id="adjustStockBtn" data-roles="">Zahira Tuzatish</button>
             </div>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="productsTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="productsTemplateBtn" data-roles="accountant">📋 Shablon</button>
                 <button class="btn btn-secondary" id="productsExportBtn">📤 Excel'ga eksport</button>
-                <button class="btn btn-secondary" id="productsImportBtn">📥 Excel'dan import</button>
+                <button class="btn btn-secondary" id="productsImportBtn" data-roles="accountant">📥 Excel'dan import</button>
                 <input type="file" id="productsImportInput" accept=".xlsx,.xls" style="display:none;">
                 <span class="excel-hint">Mahsulotlarni Excel fayl orqali ommaviy qo'shish yoki eksport qilish</span>
             </div>
@@ -230,11 +253,11 @@
                                     <option value="">-- Tanlang --</option>
                                 </select>
                             </div>
-                            <div>
+                            <div data-roles="">
                                 <label>Sotib Olish Narxi (so'm):</label>
                                 <input type="number" id="purchasePrice" min="0" step="0.01">
                             </div>
-                            <div>
+                            <div data-roles="">
                                 <label>Sotish Narxi (so'm):</label>
                                 <input type="number" id="sellingPrice" min="0" step="0.01">
                             </div>
@@ -468,9 +491,9 @@
             <h2>💰 Tranzaksiyalar</h2>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="transactionsTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="transactionsTemplateBtn" data-roles="accountant">📋 Shablon</button>
                 <button class="btn btn-secondary" id="transactionsExportBtn">📤 Excel'ga eksport</button>
-                <button class="btn btn-secondary" id="transactionsImportBtn">📥 Excel'dan import</button>
+                <button class="btn btn-secondary" id="transactionsImportBtn" data-roles="accountant">📥 Excel'dan import</button>
                 <input type="file" id="transactionsImportInput" accept=".xlsx,.xls" style="display:none;">
                 <span class="excel-hint">Import: bank ko'chirmasi formatida — "Tashkilot xisob raqami/Tashkilot STIRi/Tashkilot nomi" ustuni <strong>/</strong> belgisi bilan ajratiladi (hisob raqami/STIR/nomi tartibida). "Turi" ustuniga <strong>income</strong> yoki <strong>expense</strong> yoziladi. Mijoz/Yetkazib beruvchi STIR yoki nomi bo'yicha mos kelmasa, avtomatik yaratiladi va rekvizitlari to'ldiriladi.</span>
             </div>
@@ -498,7 +521,7 @@
                         <label>Turi:</label>
                         <select id="transType" required>
                             <option value="income">Daromad / Xarid</option>
-                            <option value="expense">Chiqim / Xaraj</option>
+                            <option value="expense" data-roles="accountant">Chiqim / Xaraj</option>
                         </select>
                     </div>
                     <div>
@@ -576,9 +599,9 @@
             <p class="excel-hint">"📄 Hujjatlar" bo'limida shakllantirilgan va saqlangan barcha rasmiy hujjatlar (hisob-faktura, akt, shartnoma, kassa orderi, ishonchnoma, solishtirma dalolatnoma) shu yerda yagona ro'yxatda kuzatiladi — Didox uslubidagi elektron hujjat aylanish holati bilan.</p>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="docExchangeTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="docExchangeTemplateBtn" data-roles="accountant">📋 Shablon</button>
                 <button class="btn btn-secondary" id="docExchangeExportBtn">📤 Eksport</button>
-                <button class="btn btn-secondary" id="docExchangeImportBtn">📥 Import</button>
+                <button class="btn btn-secondary" id="docExchangeImportBtn" data-roles="accountant">📥 Import</button>
                 <input type="file" id="docExchangeImportInput" accept=".xlsx,.xls" style="display:none;">
             </div>
             <p class="excel-hint">Import/Eksport — soliq.uz shaxsiy kabinetidan yuklab olinadigan <code>docs_&lt;STIR&gt;.xlsx</code> hisob-fakturalar ro'yxati formatida. Import qilinganda tashkilotingiz STIR raqami sotuvchi ustunida bo'lsa kontragent "Mijozlar"ga, xaridor ustunida bo'lsa "Yetkazib beruvchilar"ga avtomatik joylashtiriladi va har bir hujjat uchun elektron hisob-faktura yaratiladi. Har bir tovar qatori "📦 Ombor"dagi mahsulot bilan nomi bo'yicha moslashtiriladi: tashkilotingiz sotuvchi bo'lsa — ombordan <strong>ayiriladi</strong> (chiqim). Agar ombordagi zahira faktura miqdoriga yetmasa (jumladan mahsulot umuman topilmasa), lekin shu mahsulot uchun "🏭 Ishlab chiqarish" bo'limida oldindan kalkulyatsiya (retsept) kiritilgan bo'lsa — yetishmagan qism shu kalkulyatsiya bo'yicha (xom ashyo omborda yetarli bo'lsa) avtomatik ishlab chiqarilib, so'ng to'liq miqdorda sotiladi va ishlab chiqarilgan qism uchun tannarx/foyda ko'rsatilgan dalolatnoma shakllantiriladi (tannarxga Sozlamalardagi "Ishlab chiqarish ustama foizi" qo'shiladi). Mos kalkulyatsiya topilmasa — o'tkazib yuboriladi. Xaridor bo'lsangiz — ombor <strong>ga qo'shiladi</strong> (kirim; topilmasa yangi mahsulot avtomatik yaratiladi).</p>
@@ -713,7 +736,7 @@
         <div class="tab-content" id="production">
             <h2>🏭 Ishlab chiqarish</h2>
 
-            <form id="unitForm" class="form-section">
+            <form id="unitForm" data-roles="foreman" class="form-section">
                 <h3>Seriyali ishlab chiqarish (8 bosqich)</h3>
                 <p>Har bir donaga seriya raqami beriladi va materiali ombordan olinadi. Tayyor mahsulot omborga faqat sinovdan o'tgach qo'shiladi.</p>
                 <div class="form-grid">
@@ -775,7 +798,7 @@
                 <div class="modal-content" style="max-width: 760px;">
                     <span class="close">&times;</span>
                     <h3 id="unitModalTitle"></h3>
-                    <form id="stageForm">
+                    <form id="stageForm" data-roles="foreman">
                         <h4 id="stageFormTitle"></h4>
                         <div class="form-grid">
                             <div>
@@ -824,7 +847,7 @@
                 </div>
             </div>
 
-            <form id="productionForm" class="form-section">
+            <form id="productionForm" data-roles="accountant" class="form-section">
                 <h3>Bosqichsiz (tezkor) ishlab chiqarish</h3>
                 <div class="form-grid">
                     <div>
@@ -893,7 +916,7 @@
 
             <div class="recipe-management">
                 <h3>Ishlab chiqarish Retseptlari (BOM)</h3>
-                <form id="recipeForm" class="form-section">
+                <form id="recipeForm" data-roles="foreman" class="form-section">
                     <div class="form-grid">
                         <div>
                             <label>Mahsulot:</label>
@@ -1187,9 +1210,39 @@
         <div class="tab-content" id="settings">
             <h2>⚙️ Sozlamalar</h2>
             
+            <div class="settings-section" data-roles="admin">
+                <h3>Foydalanuvchilar</h3>
+                <form id="userForm" class="form-section">
+                    <div class="form-grid">
+                        <div>
+                            <label for="newUserName">Ism:</label>
+                            <input type="text" id="newUserName" required>
+                        </div>
+                        <div>
+                            <label for="newUserUsername">Login:</label>
+                            <input type="text" id="newUserUsername" autocomplete="off" required>
+                        </div>
+                        <div>
+                            <label for="newUserPassword">Parol (kamida 8 belgi):</label>
+                            <input type="password" id="newUserPassword" minlength="8" autocomplete="new-password" required>
+                        </div>
+                        <div>
+                            <label for="newUserRole">Rol:</label>
+                            <select id="newUserRole" required></select>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Qo'shish</button>
+                </form>
+                <table class="transactions-table">
+                    <thead><tr><th>Ism</th><th>Login</th><th>Rol</th><th>Amallar</th></tr></thead>
+                    <tbody id="usersTableBody"></tbody>
+                </table>
+                <p class="excel-hint">Kirishni yopish uchun rolni "Kirish yo'q" qiling. Yangi parol qo'yilsa, odam hamma qurilmada chiqib ketadi.</p>
+            </div>
+
             <div class="settings-section">
                 <h3>Soliq Stavkalari (O'zbekiston Respublikasi, amaldagi)</h3>
-                <form id="settingsForm" class="form-section">
+                <form id="settingsForm" data-roles="admin" class="form-section">
                     <div class="form-grid">
                         <div>
                             <label>Soliq rejimi:</label>
@@ -1262,9 +1315,9 @@
                 <h3>Ma'lumotlarni Boshqarish</h3>
                 <div class="data-management">
                     <button class="btn btn-warning" id="backupData">Zaxiraga Olingan Faylni Yuklash</button>
-                    <button class="btn btn-warning" id="restoreData">Fayldan Qaytarish</button>
+                    <button class="btn btn-warning" id="restoreData" data-roles="admin">Fayldan Qaytarish</button>
                     <input type="file" id="restoreInput" style="display:none;" accept=".json">
-                    <button class="btn btn-danger" id="clearData" onclick="return confirm('Barcha ma\'lumotlar o\'chib ketadi. Ishonch hosil qilamiz?')">Barcha Ma'lumotlarni O'chirish</button>
+                    <button class="btn btn-danger" id="clearData" data-roles="admin" onclick="return confirm('Barcha ma\'lumotlar o\'chib ketadi. Ishonch hosil qilamiz?')">Barcha Ma'lumotlarni O'chirish</button>
                 </div>
 
                 <h3>Currency Management (Admin)</h3>
