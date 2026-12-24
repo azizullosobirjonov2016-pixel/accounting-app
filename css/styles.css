@@ -1104,6 +1104,57 @@ tbody tr:hover {
     font-size: 0.85rem;
 }
 
+/* SHTRIX-KOD YORLIQLARI */
+.barcode-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2mm;
+}
+
+.barcode-label {
+    box-sizing: border-box;
+    width: 58mm;
+    height: 34mm;
+    padding: 1.5mm 2mm;
+    border: 1px dashed #bbb;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 9pt;
+    line-height: 1.2;
+    text-align: center;
+    color: #000;
+    background: #fff;
+    break-inside: avoid;
+    overflow: hidden;
+}
+
+.barcode-label .barcode {
+    flex: none;
+    margin: 1mm 0;
+}
+
+.barcode-name {
+    font-weight: 600;
+    max-height: 2.4em;
+    overflow: hidden;
+}
+
+.barcode-roll {
+    display: block;
+}
+
+.barcode-roll .barcode-label {
+    height: 39.5mm;
+    border: none;
+    break-after: page;
+}
+
+.barcode-roll .barcode-label:last-child {
+    break-after: auto;
+}
+
 @media print {
     /* Oyna ichidagi hujjat bir necha betga bo'linishi uchun modal oddiy oqimga qaytadi, qolgani joy egallamaydi */
     body:has(#qualityModal[style*="block"]) #mainApp > :not(#qualityModal) {
@@ -1146,9 +1197,23 @@ tbody tr:hover {
         padding: 0;
     }
 
+    /* Sahifa chetidagi bo'shliqlar yorliqni keyingi betga surib yubormasin */
+    body:has(#qualityModal[style*="block"]),
+    body:has(#qualityModal[style*="block"]) #mainApp {
+        margin: 0;
+        padding: 0;
+        min-height: 0;
+    }
+
+    #qualityModal .close,
+    #qualityPrintBtn {
+        display: none;
+    }
+
     #qualityModal .document-preview {
         position: static;
         margin: 0;
+        min-height: 0;
     }
 }
 

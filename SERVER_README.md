@@ -252,6 +252,11 @@ Buyurtma -> sotuv (faktura) -> to'lov -> yetkazish. Hammasi `/api/sales` da:
 8-bosqich `POST /production/units/:id/stage` da `tests` obyektini talab qiladi (maydonlar va me'yorlar: `GET /production/stages`, 8-bosqichdagi `tests`).
 Me'yordan o'tmasa yoki natija yetishmasa, `pass` 400 qaytaradi. `GET /quality/:id` (id yoki seriya raqami) - bayonnoma va pasport ma'lumoti.
 
+Mahsulotdagi `barcode`: yuborilmasa yoki bo'sh bo'lsa, dastur ichki EAN-13 beradi; ikki faol mahsulotda bir xil kod bo'lmaydi.
+
+Kafolat: `GET /warranty`, `GET /warranty/unit/:serial` (kimga sotilgan, kafolat qachongacha), `POST /warranty {serial, date, phone, complaint}`,
+`POST /warranty/:id/close {result: free|paid|rejected, resolution, parts: [{productId, quantity}]}`, `DELETE /warranty/:id` (qismlar omborga qaytadi).
+
 `GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).
 `GET /products` dagi `reserved` - buyurtmalarga band miqdor. U saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi.
 

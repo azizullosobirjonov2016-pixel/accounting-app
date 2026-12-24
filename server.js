@@ -103,7 +103,7 @@ const addColumnIfNotExists = (table, columnName, columnDef) => {
 };
 
 const CANCELLABLE_TABLES = ['clients', 'suppliers', 'products', 'transactions', 'invoices',
-    'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents', 'sales_orders'];
+    'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents', 'sales_orders', 'warranty_claims'];
 
 // Kasr miqdorlarda 0.1 + 0.2 = 0.30000000000000004 kabi qoldiqlarni yo'qotadi
 const roundQty = (n) => Math.round(n * 1e6) / 1e6;
@@ -314,6 +314,29 @@ const initializeDatabase = () => {
         )`);
 
         // Mijoz buyurtmasi. Sotilgani alohida belgilanmaydi: unga ishora qilgan kuchdagi faktura bo'lsa - sotilgan
+        // Kafolat murojaati. Sotuv ma'lumoti ochilgan paytdagi holicha saqlanadi.
+        db.run(`CREATE TABLE IF NOT EXISTS warranty_claims (
+            id TEXT PRIMARY KEY,
+            number TEXT UNIQUE NOT NULL,
+            unitId TEXT NOT NULL,
+            clientName TEXT,
+            phone TEXT,
+            soldAt TEXT,
+            warrantyUntil TEXT,
+            date TEXT NOT NULL,
+            complaint TEXT NOT NULL,
+            status TEXT NOT NULL,
+            result TEXT,
+            resolution TEXT,
+            parts TEXT,
+            cost REAL,
+            transactionId TEXT,
+            closedAt TEXT,
+            closedBy TEXT,
+            createdBy TEXT,
+            createdAt TEXT NOT NULL
+        )`);
+
         db.run(`CREATE TABLE IF NOT EXISTS sales_orders (
             id TEXT PRIMARY KEY,
             number TEXT UNIQUE,
@@ -400,6 +423,7 @@ const initializeDatabase = () => {
         // Legacy DB migration: add columns that may be missing on an older accounting.db
         addColumnIfNotExists('products', 'category', 'category TEXT');
         addColumnIfNotExists('products', 'unit', 'unit TEXT');
+        addColumnIfNotExists('products', 'barcode', 'barcode TEXT');
         addColumnIfNotExists('products', 'sellingPrice', 'sellingPrice REAL');
         addColumnIfNotExists('products', 'default_currency', 'default_currency TEXT');
         addColumnIfNotExists('transactions', 'clientId', 'clientId TEXT');
@@ -443,6 +467,8 @@ const initializeDatabase = () => {
         // Sinov natijalari o'sha paytdagi me'yori bilan saqlanadi - keyin me'yor o'zgarsa ham eski bayonnoma o'zgarmaydi
         addColumnIfNotExists('production_stage_log', 'tests', 'tests TEXT');
         addColumnIfNotExists('production_units', 'overheadShare', 'overheadShare REAL');
+        // Sotilgan paytdagi kafolat muddati: sozlama keyin o'zgarsa ham mijozga berilgan muddat o'zgarmaydi
+        addColumnIfNotExists('production_units', 'warrantyMonths', 'warrantyMonths INTEGER');
 
         console.log('Database schema initialized');
     });
@@ -613,6 +639,9 @@ const ACCESS_RULES = [
     ['POST', /^\/production\/orders$/, [B, M]],
     ['GET', /^\/production\/summary$/, [B, M]],
     ['GET', /^\/quality\/[^/]+$/, [F, S, B, M]],
+    ['GET', /^\/warranty(\/unit\/[^/]+)?$/, [F, S, B, M]],
+    ['POST', /^\/warranty$/, [F, S, M]],
+    ['POST', /^\/warranty\/[^/]+\/close$/, [F, M]],
 
     ['GET', /^\/employees$/, [F, B, M]],
     ['POST', /^\/employees$/, [B, M]],
@@ -621,7 +650,7 @@ const ACCESS_RULES = [
     ['DELETE', /^\/payroll\/[^/]+$/, [B, M]],
     ['GET', /^\/statistics$/, [B, M]],
 
-    ['DELETE', /^\/(clients|suppliers|products|invoices|sales|employees|production\/(recipes|orders|units))\/[^/]+$/, [M]],
+    ['DELETE', /^\/(clients|suppliers|products|invoices|sales|warranty|employees|production\/(recipes|orders|units))\/[^/]+$/, [M]],
     ['GET', /^\/(activity-log|backup)$/, [M]]
 ];
 
@@ -647,7 +676,7 @@ const rowScope = (req, table) => {
 
 // Interfeys taqiqlangan ro'yxatlarni so'ramasligi uchun: kirishda foydalanuvchi bilan birga yuboriladi
 const LIST_PATHS = ['/clients', '/suppliers', '/products', '/inventory-movements', '/transactions', '/invoices', '/documents',
-    '/production/recipes', '/production/orders', '/production/units', '/employees', '/payroll'];
+    '/production/recipes', '/production/orders', '/production/units', '/employees', '/payroll', '/warranty'];
 const userInfo = (user) => ({
     id: user.id, username: user.username, name: user.name, role: user.role, roleName: ROLES[user.role] || user.role,
     deniedLists: LIST_PATHS.filter(p => !canAccess(user.role, 'GET', p))
@@ -662,7 +691,7 @@ const ACTIVITY_ENTITY_LABELS = {
     'inventory-movements': 'Ombor harakati', currencies: 'Valyuta', 'exchange-rates': 'Valyuta kursi',
     transactions: 'Tranzaksiya', invoices: 'Savdo hisob-fakturasi', sales: 'Mijoz buyurtmasi',
     'production/recipes': 'Ishlab chiqarish kalkulyatsiyasi (retsept)', 'production/orders': 'Ishlab chiqarish buyurtmasi',
-    'production/units': 'Seriyali dona',
+    'production/units': 'Seriyali dona', warranty: 'Kafolat murojaati',
     employees: 'Xodim', payroll: 'Ish haqi yozuvi', settings: 'Sozlamalar', 'company-info': "Tashkilot ma'lumotlari",
     documents: 'Hujjat', users: 'Foydalanuvchi', backup: 'Zaxira nusxa'
 };
@@ -683,6 +712,8 @@ function describeActivity(req, resBody) {
         const what = { invoice: 'sotildi', delivery: 'yetkazildi', payments: `bo'yicha to'lov olindi: ${req.body.amount}` }[parts[2]];
         return `Savdo ${resBody.number} ${what}`;
     }
+
+    if (entityKey === 'warranty' && parts[2] === 'close' && resBody) return `${label} ${resBody.number} yopildi (${resBody.serial})`;
 
     if (entityKey === 'backup') return 'Ma\'lumotlar zaxira nusxadan tiklandi';
 
@@ -954,10 +985,53 @@ app.put('/api/suppliers/:id', authenticate, async (req, res) => {
 
 app.delete('/api/suppliers/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('suppliers', 'Supplier'));
 
+// Sotuv, chiqim va dona ochish navbat bilan bajariladi: ikki sotuvchi bir vaqtda bitta seriya raqamini sotib qo'ymaydi
+// yoki bitta qarzni ikki marta to'latmaydi, bo'sh qoldiq tekshirilib ayirilguncha o'zgarmaydi. (Server bitta jarayonda ishlaydi, shuning uchun xotiradagi navbat yetarli.)
+let salesQueue = Promise.resolve();
+const locked = (handler) => (req, res) => {
+    const run = () => handler(req, res).catch(err => res.status(500).json({ error: err.message }));
+    salesQueue = salesQueue.then(run);
+    return salesQueue;
+};
+
+// ==================== SHTRIX-KOD ====================
+// Zavod kodi bo'lsa qo'lda kiritiladi, bo'lmasa dastur ichki EAN-13 beradi: 200000 + 6 xonali tartib raqami + nazorat raqami
+// (20 bilan boshlanadigan kodlar korxona ichida ishlatish uchun ajratilgan).
+const BARCODE_PREFIX = '200000';
+const ean13 = (digits12) => {
+    const sum = [...digits12].reduce((total, d, i) => total + Number(d) * (i % 2 ? 3 : 1), 0);
+    return digits12 + (10 - (sum % 10)) % 10;
+};
+
+// Kodsiz mahsulotlarga (eskilari, zaxiradan tiklanganlari) ham kod beradi. Bir vaqtda faqat bittasi ishlaydi.
+let barcodeQueue = Promise.resolve();
+const ensureBarcodes = () => {
+    const run = async () => {
+        const missing = await dbAll("SELECT id FROM products WHERE COALESCE(barcode, '') = '' ORDER BY createdAt, rowid");
+        if (!missing.length) return;
+        const { last } = await dbGet('SELECT MAX(CAST(substr(barcode, 7, 6) AS INTEGER)) as last FROM products WHERE length(barcode) = 13 AND substr(barcode, 1, 6) = ?', [BARCODE_PREFIX]);
+        let next = (last || 0) + 1;
+        for (const { id } of missing) {
+            await dbRun("UPDATE products SET barcode = ? WHERE id = ? AND COALESCE(barcode, '') = ''", [ean13(BARCODE_PREFIX + String(next++).padStart(6, '0')), id]);
+        }
+    };
+    barcodeQueue = barcodeQueue.catch(() => {}).then(run);
+    return barcodeQueue;
+};
+
+// Xato matni yoki null
+const barcodeError = async (barcode, exceptId = '') => {
+    if (!barcode) return null;
+    if (!/^[\x21-\x7e]{1,24}$/.test(barcode)) return "Shtrix-kod 24 belgigacha lotin harfi va raqamdan iborat bo'lsin, bo'sh joysiz";
+    const other = await dbGet('SELECT name FROM products WHERE barcode = ? AND id != ? AND cancelledAt IS NULL', [barcode, exceptId]);
+    return other ? `${barcode} shtrix-kodi "${other.name}" mahsulotiga berilgan` : null;
+};
+
 // ==================== PRODUCTS ====================
 
 app.get('/api/products', authenticate, async (req, res) => {
     try {
+        await ensureBarcodes();
         const [rows, plan] = await Promise.all([dbAll(`SELECT * FROM products ${activeOnly(req)} ORDER BY name`), materialPlan()]);
         res.json(rows.map(p => ({ ...p, reserved: plan.reserved.get(p.id) || 0 })));
     }
@@ -972,31 +1046,36 @@ app.get('/api/products/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.post('/api/products', authenticate, async (req, res) => {
+app.post('/api/products', authenticate, locked(async (req, res) => {
     try {
         const { name, category, unit, minStock, default_currency } = req.body;
         const { purchasePrice, sellingPrice } = req.user.role === 'storekeeper' ? {} : req.body;
         if (!name) return res.status(400).json({ error: 'name is required' });
+        const barcode = String(req.body.barcode || '').trim();
+        const invalid = await barcodeError(barcode);
+        if (invalid) return res.status(400).json({ error: invalid });
         const id = randomUUID();
         const createdAt = new Date().toISOString();
         await dbRun(
-            `INSERT INTO products (id, name, category, unit, purchasePrice, sellingPrice, stock, minStock, default_currency, createdAt)
-             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-            [id, name, category || '', unit || 'dona', purchasePrice || 0, sellingPrice || 0, minStock || 0, default_currency || BASE_CURRENCY, createdAt]
+            `INSERT INTO products (id, name, category, unit, purchasePrice, sellingPrice, stock, minStock, default_currency, createdAt, barcode)
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+            [id, name, category || '', unit || 'dona', purchasePrice || 0, sellingPrice || 0, minStock || 0, default_currency || BASE_CURRENCY, createdAt, barcode]
         );
-        res.json({ id, name, category, unit, purchasePrice, sellingPrice, stock: 0, minStock, default_currency, createdAt });
+        await ensureBarcodes();
+        const saved = await dbGet('SELECT barcode FROM products WHERE id = ?', [id]);
+        res.json({ id, name, category, unit, purchasePrice, sellingPrice, stock: 0, minStock, default_currency, createdAt, barcode: saved.barcode });
     } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}));
 
 // Kartochkadagi narxni faqat rahbar (va eski menejer roli) o'zgartiradi. Yangi mahsulotni omborchi narxsiz ochadi,
 // xarid narxi kirim hujjatidan hisoblanadi.
 const canSetPrice = (user) => ['admin', 'manager'].includes(user.role);
 
-app.put('/api/products/:id', authenticate, async (req, res) => {
+app.put('/api/products/:id', authenticate, locked(async (req, res) => {
     try {
         const { name, category, unit, minStock, default_currency } = req.body;
         if (!name) return res.status(400).json({ error: 'name is required' });
-        const current = await dbGet('SELECT purchasePrice, sellingPrice FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
+        const current = await dbGet('SELECT purchasePrice, sellingPrice, barcode FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         if (!current) return res.status(404).json({ error: 'Product not found' });
         const priceOf = (key) => (req.body[key] === undefined ? current[key] || 0 : Number(req.body[key]) || 0);
         const purchasePrice = priceOf('purchasePrice');
@@ -1004,25 +1083,21 @@ app.put('/api/products/:id', authenticate, async (req, res) => {
         if (!canSetPrice(req.user) && (purchasePrice !== (current.purchasePrice || 0) || sellingPrice !== (current.sellingPrice || 0))) {
             return res.status(403).json({ error: "Narxni faqat rahbar o'zgartira oladi" });
         }
+        // Maydon yuborilmasa eski kod qoladi, bo'sh yuborilsa yangi ichki kod beriladi
+        const barcode = req.body.barcode === undefined ? current.barcode : String(req.body.barcode || '').trim();
+        const invalid = barcode === current.barcode ? null : await barcodeError(barcode, req.params.id);
+        if (invalid) return res.status(400).json({ error: invalid });
         await dbRun(
-            `UPDATE products SET name = ?, category = ?, unit = ?, purchasePrice = ?, sellingPrice = ?, minStock = ?, default_currency = ? WHERE id = ?`,
-            [name, category || '', unit || 'dona', purchasePrice, sellingPrice, minStock || 0, default_currency || BASE_CURRENCY, req.params.id]
+            `UPDATE products SET name = ?, category = ?, unit = ?, purchasePrice = ?, sellingPrice = ?, minStock = ?, default_currency = ?, barcode = ? WHERE id = ?`,
+            [name, category || '', unit || 'dona', purchasePrice, sellingPrice, minStock || 0, default_currency || BASE_CURRENCY, barcode, req.params.id]
         );
+        await ensureBarcodes();
         const row = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         res.json(row);
     } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}));
 
 app.delete('/api/products/:id', authenticate, requireRole('manager', 'admin'), cancelHandler('products', 'Product'));
-
-// Sotuv, chiqim va dona ochish navbat bilan bajariladi: ikki sotuvchi bir vaqtda bitta seriya raqamini sotib qo'ymaydi
-// yoki bitta qarzni ikki marta to'latmaydi, bo'sh qoldiq tekshirilib ayirilguncha o'zgarmaydi. (Server bitta jarayonda ishlaydi, shuning uchun xotiradagi navbat yetarli.)
-let salesQueue = Promise.resolve();
-const locked = (handler) => (req, res) => {
-    const run = () => handler(req, res).catch(err => res.status(500).json({ error: err.message }));
-    salesQueue = salesQueue.then(run);
-    return salesQueue;
-};
 
 // ==================== MATERIALNI BAND QILISH ====================
 // Band miqdor saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi - shuning uchun buyurtma ochilsa, sotilsa,
@@ -1424,8 +1499,9 @@ const createInvoice = async ({ number, date, clientId, description, lineItems, c
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [id, invoiceNumber, clientId || '', description || '', JSON.stringify(lines), subtotal, vatRate, vatAmount, total, usedDate, 'Yaratildi', orderId || '', createdAt]
     ).catch(async (err) => { await returnStock(lines); throw err; });
+    const warrantyMonths = parseInt((await getSettingsObject()).warrantyMonths, 10) || 12;
     for (const unitId of lines.flatMap(l => l.unitIds || [])) {
-        await dbRun('UPDATE production_units SET invoiceId = ? WHERE id = ?', [id, unitId]);
+        await dbRun('UPDATE production_units SET invoiceId = ?, warrantyMonths = ? WHERE id = ?', [id, warrantyMonths, unitId]);
     }
 
     const transaction = await insertTransaction({
@@ -1929,6 +2005,24 @@ app.get('/api/production/units/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Dona kimga, qachon sotilgan va kafolati qachongacha. Sotilmagan bo'lsa null.
+const addMonths = (date, months) => {
+    const [y, m, d] = date.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m - 1 + months + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 1 + months, Math.min(d, lastDay))).toISOString().slice(0, 10);
+};
+const saleOfUnit = async (unit, settings) => {
+    const invoice = await dbGet('SELECT number, date, clientId FROM invoices WHERE id = ? AND cancelledAt IS NULL', [unit.invoiceId || '']);
+    if (!invoice) return null;
+    const client = await dbGet('SELECT name, phone, address FROM clients WHERE id = ?', [invoice.clientId || '']);
+    const soldAt = String(invoice.date).slice(0, 10);
+    const warrantyMonths = unit.warrantyMonths || parseInt(settings.warrantyMonths, 10) || 12;
+    return {
+        soldAt, warrantyMonths, warrantyUntil: addMonths(soldAt, warrantyMonths), invoiceNumber: invoice.number,
+        buyer: client ? client.name : '', buyerPhone: (client && client.phone) || '', buyerAddress: (client && client.address) || ''
+    };
+};
+
 // Bayonnoma va pasport uchun. Tannarx yo'q - sotuvchi ham mijozga topshirish uchun ochadi.
 app.get('/api/quality/:id', authenticate, async (req, res) => {
     try {
@@ -1942,7 +2036,7 @@ app.get('/api/quality/:id', authenticate, async (req, res) => {
         res.json({
             serial: unit.serial, productName: product ? product.name : '', completedAt: unit.completedAt,
             tester: last.employeeName, note: last.note || '', tests: JSON.parse(last.tests),
-            specs: settings.passportSpecs, warrantyMonths: settings.warrantyMonths
+            specs: settings.passportSpecs, warrantyMonths: settings.warrantyMonths, ...(await saleOfUnit(unit, settings))
         });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -2098,6 +2192,129 @@ app.delete('/api/production/units/:id', authenticate, requireRole('manager', 'ad
         res.json({ message: 'Unit cancelled' });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// ==================== KAFOLAT ====================
+
+const listClaims = async (where = '', params = []) => (await dbAll(
+    `SELECT w.*, u.serial, p.name as productName FROM warranty_claims w
+     JOIN production_units u ON u.id = w.unitId LEFT JOIN products p ON p.id = u.productId
+     WHERE w.cancelledAt IS NULL ${where} ORDER BY w.date DESC, w.number DESC`, params))
+    .map(({ transactionId, ...w }) => ({ ...w, parts: JSON.parse(w.parts || '[]'), covered: w.date <= w.warrantyUntil }));
+
+app.get('/api/warranty', authenticate, async (req, res) => {
+    try { res.json(await listClaims()); }
+    catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// { unit, sale } yoki { status, error }
+const findSoldUnit = async (serial) => {
+    const unit = await dbGet('SELECT * FROM production_units WHERE serial = ? COLLATE NOCASE AND cancelledAt IS NULL', [String(serial || '').trim()]);
+    if (!unit) return { status: 404, error: 'Bunday seriya raqamli dona topilmadi' };
+    const sale = await saleOfUnit(unit, await getSettingsObject());
+    return sale ? { unit, sale } : { status: 400, error: `${unit.serial} hali sotilmagan` };
+};
+
+app.get('/api/warranty/unit/:serial', authenticate, async (req, res) => {
+    try {
+        const found = await findSoldUnit(req.params.serial);
+        if (found.error) return res.status(found.status).json({ error: found.error });
+        const { unit, sale } = found;
+        const product = await dbGet('SELECT name FROM products WHERE id = ?', [unit.productId]);
+        res.json({ serial: unit.serial, productName: product ? product.name : '', completedAt: unit.completedAt, ...sale, claims: await listClaims('AND w.unitId = ?', [unit.id]) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/warranty', authenticate, locked(async (req, res) => {
+    const complaint = String(req.body.complaint || '').trim();
+    const date = String(req.body.date || '');
+    if (!complaint) return res.status(400).json({ error: 'Nosozlikni yozing' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) return res.status(400).json({ error: "Murojaat sanasini kiriting" });
+    const found = await findSoldUnit(req.body.serial);
+    if (found.error) return res.status(found.status).json({ error: found.error });
+    const { unit, sale } = found;
+    if (date < sale.soldAt) return res.status(400).json({ error: `Murojaat sanasi sotilgan kundan (${sale.soldAt}) oldin bo'lmaydi` });
+    const open = await dbGet("SELECT number FROM warranty_claims WHERE unitId = ? AND status = 'open' AND cancelledAt IS NULL", [unit.id]);
+    if (open) return res.status(400).json({ error: `${unit.serial} bo'yicha ochiq murojaat bor: ${open.number}` });
+    const id = randomUUID();
+    await dbRun(
+        `INSERT INTO warranty_claims (id, number, unitId, clientName, phone, soldAt, warrantyUntil, date, complaint, status, createdBy, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+        [id, await nextNumber('warranty_claims', 'KF', date), unit.id, sale.buyer, String(req.body.phone || '').trim() || sale.buyerPhone,
+            sale.soldAt, sale.warrantyUntil, date, complaint, req.user.username || '', new Date().toISOString()]
+    );
+    res.json((await listClaims('AND w.id = ?', [id]))[0]);
+}));
+
+const recordMovement = (productId, type, quantity, description) => {
+    const now = new Date().toISOString();
+    return dbRun('INSERT INTO inventory_movements (id, productId, type, quantity, newStock, date, description, createdAt) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
+        [randomUUID(), productId, type, quantity, now, description, now]);
+};
+
+// result: free - kafolat bo'yicha bepul, paid - pullik ta'mir, rejected - rad etildi.
+// Almashtirilgan qismlar ombordan chiqadi, tannarxi davr xarajatiga yoziladi.
+app.post('/api/warranty/:id/close', authenticate, locked(async (req, res) => {
+    const { result } = req.body;
+    const resolution = String(req.body.resolution || '').trim();
+    if (!['free', 'paid', 'rejected'].includes(result)) return res.status(400).json({ error: "Natija: free, paid yoki rejected bo'lishi kerak" });
+    if (!resolution) return res.status(400).json({ error: 'Nima qilinganini yozing' });
+    const [claim] = await listClaims('AND w.id = ?', [req.params.id]);
+    if (!claim) return res.status(404).json({ error: 'Murojaat topilmadi' });
+    if (claim.status !== 'open') return res.status(400).json({ error: `${claim.number} allaqachon yopilgan` });
+    if (result === 'free' && !claim.covered && !canSetPrice(req.user)) {
+        return res.status(400).json({ error: `Kafolat ${claim.warrantyUntil} da tugagan. Bepul ta'mirga faqat rahbar ruxsat beradi` });
+    }
+
+    const input = req.body.parts === undefined ? [] : req.body.parts;
+    if (!Array.isArray(input)) return res.status(400).json({ error: "parts ro'yxat bo'lsin" });
+    if (result === 'rejected' && input.length) return res.status(400).json({ error: 'Rad etilgan murojaatga qism yozilmaydi' });
+    const parts = new Map();
+    for (const item of input) {
+        const quantity = Number(item && item.quantity);
+        const product = await dbGet('SELECT id, name, unit, purchasePrice FROM products WHERE id = ? AND cancelledAt IS NULL', [(item && item.productId) || '']);
+        if (!product) return res.status(400).json({ error: 'Almashtirilgan qismni tanlang' });
+        if (!Number.isFinite(quantity) || roundQty(quantity) <= 0) return res.status(400).json({ error: `"${product.name}": miqdor musbat bo'lsin` });
+        const same = parts.get(product.id);
+        parts.set(product.id, {
+            productId: product.id, name: product.name, unit: product.unit || '', purchasePrice: product.purchasePrice || 0,
+            quantity: roundQty(quantity + (same ? same.quantity : 0))
+        });
+    }
+    const list = [...parts.values()];
+    if (list.length && respectsReserve(req.user)) {
+        const plan = await materialPlan();
+        // Omborda umuman yetmasa, buni takeStock aniqroq aytadi
+        const error = reserveError(plan, list.filter(p => (plan.reserved.get(p.productId) || 0) > 0));
+        if (error) return res.status(400).json({ error });
+    }
+    const shortage = await takeStock(list);
+    if (shortage) return res.status(400).json({ error: shortage });
+
+    const note = `Kafolat ${claim.number}, ${claim.serial}`;
+    const cost = list.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0);
+    const transaction = cost > 0 ? await insertTransaction({
+        date: new Date().toISOString(), type: 'expense', category: 'warranty', description: `${note}: almashtirilgan qismlar`, amount: cost,
+        debitAccount: '9030', creditAccount: '2710'
+    }) : null;
+    for (const p of list) await recordMovement(p.productId, 'out', -p.quantity, note);
+    await dbRun(
+        `UPDATE warranty_claims SET status = 'closed', result = ?, resolution = ?, parts = ?, cost = ?, transactionId = ?, closedAt = ?, closedBy = ? WHERE id = ?`,
+        [result, resolution, JSON.stringify(list), cost, transaction ? transaction.id : '', new Date().toISOString(), req.user.username || '', claim.id]
+    );
+    res.json((await listClaims('AND w.id = ?', [claim.id]))[0]);
+}));
+
+app.delete('/api/warranty/:id', authenticate, requireRole('manager', 'admin'), locked(async (req, res) => {
+    const claim = await dbGet('SELECT * FROM warranty_claims WHERE id = ?', [req.params.id]);
+    if (!claim) return res.status(404).json({ error: 'Murojaat topilmadi' });
+    if (await cancelRecord('warranty_claims', claim.id, req.user) === 'cancelled') {
+        const parts = JSON.parse(claim.parts || '[]');
+        await returnStock(parts);
+        for (const p of parts) await recordMovement(p.productId, 'in', p.quantity, `Kafolat ${claim.number} bekor qilindi`);
+        if (claim.transactionId) await cancelRecord('transactions', claim.transactionId, req.user);
+    }
+    res.json({ message: 'Claim cancelled', number: claim.number });
+}));
 
 // ==================== EMPLOYEES ====================
 
@@ -2327,11 +2544,11 @@ const BACKUP_TABLES = {
     clients: 'clients', suppliers: 'suppliers', products: 'products', employees: 'employees', salesOrders: 'sales_orders',
     transactions: 'transactions', invoices: 'invoices', payrollRecords: 'payroll_records',
     productionRecipes: 'production_recipes', productionOrders: 'production_orders',
-    productionUnits: 'production_units', productionStageLog: 'production_stage_log',
+    productionUnits: 'production_units', productionStageLog: 'production_stage_log', warrantyClaims: 'warranty_claims',
     inventoryMovements: 'inventory_movements', documents: 'documents',
     currencies: 'currencies', exchangeRates: 'exchange_rates'
 };
-const UNIQUE_COLUMNS = { invoices: 'number', sales_orders: 'number', production_units: 'serial' };
+const UNIQUE_COLUMNS = { invoices: 'number', sales_orders: 'number', production_units: 'serial', warranty_claims: 'number' };
 
 app.get('/api/backup', authenticate, async (req, res) => {
     try {

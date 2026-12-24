@@ -331,6 +331,41 @@ class DocumentManager {
             <p class="doc-stamp-hint">M.O'. (muhr o'rni)</p>`;
     }
 
+    buildWarrantyCard({ company, unit }) {
+        const row = (name, value) => `<tr><td>${name}</td><td>${value}</td></tr>`;
+        return `
+            <div class="doc-header">
+                <div class="doc-title">KAFOLAT TALONI</div>
+                <div class="doc-meta">Seriya raqami ${this.esc(unit.serial)}</div>
+                ${barcode.svg(unit.serial, { maxWidth: 60, height: 10 })}
+            </div>
+            <table class="doc-table"><tbody>
+                ${row('Mahsulot', this.esc(unit.productName))}
+                ${row('Ishlab chiqarilgan sana', this.formatDate(unit.completedAt))}
+                ${row('Sotilgan sana', this.formatDate(unit.soldAt))}
+                ${row('Hujjat', this.esc(unit.invoiceNumber))}
+                ${row('Xaridor', `${this.esc(unit.buyer) || '____________________'}${unit.buyerPhone ? `, tel: ${this.esc(unit.buyerPhone)}` : ''}`)}
+                ${row('Kafolat muddati', `${this.esc(unit.warrantyMonths)} oy, <strong>${this.formatDate(unit.warrantyUntil)}</strong> gacha`)}
+            </tbody></table>
+            <p><strong>Kafolat beruvchi:</strong> ${this.makerLine(company)}</p>
+            <h4>Shartlar</h4>
+            <ul>
+                <li>Kafolat sotilgan kundan hisoblanadi. Bolg'acha va elakka tatbiq etilmaydi.</li>
+                <li>Murojaat uchun seriya raqami va shu talon kerak.</li>
+                <li>Kafolat pasportdagi foydalanish va xavfsizlik qoidalariga amal qilinganda kuchda bo'ladi.</li>
+            </ul>
+            <h4>Ta'mir qaydlari</h4>
+            <table class="doc-table">
+                <thead><tr><th>Sana</th><th>Nosozlik</th><th>Almashtirilgan qism</th><th>Imzo</th></tr></thead>
+                <tbody>${'<tr><td style="height: 2.2rem;"></td><td></td><td></td><td></td></tr>'.repeat(4)}</tbody>
+            </table>
+            <div class="doc-signatures">
+                <div class="doc-sign-col"><p>Sotuvchi: ____________________</p><p>imzo: _______________</p></div>
+                <div class="doc-sign-col"><p>Xaridor mahsulotni ko'rib qabul qildi</p><p>imzo: _______________</p></div>
+            </div>
+            <p class="doc-stamp-hint">M.O'. (muhr o'rni)</p>`;
+    }
+
     buildPassport({ company, unit }) {
         const specs = String(unit.specs || '').split('\n').map(l => l.trim()).filter(Boolean).map(line => {
             const i = line.indexOf(':');
@@ -340,6 +375,7 @@ class DocumentManager {
             <div class="doc-header">
                 <div class="doc-title">PASPORT</div>
                 <div class="doc-meta">${this.esc(unit.productName)}, seriya raqami ${this.esc(unit.serial)}</div>
+                ${barcode.svg(unit.serial, { maxWidth: 60, height: 10 })}
             </div>
             <p><strong>Ishlab chiqaruvchi:</strong> ${this.makerLine(company)}</p>
             <p><strong>Ishlab chiqarilgan sana:</strong> ${this.formatDate(unit.completedAt)}</p>
@@ -366,7 +402,7 @@ class DocumentManager {
 
             <h4>5. Kafolat</h4>
             <p>Kafolat muddati: ${this.esc(unit.warrantyMonths)} oy, sotilgan kundan. Bolg'acha va elakka tatbiq etilmaydi.</p>
-            <p>Sotilgan sana: ____________ &nbsp; Xaridor: ______________________________</p>
+            <p>Sotilgan sana: ${this.formatDate(unit.soldAt)} &nbsp; Xaridor: ${this.esc(unit.buyer) || '______________________________'}${unit.warrantyUntil ? ` &nbsp; Kafolat tugaydi: ${this.formatDate(unit.warrantyUntil)}` : ''}</p>
             <div class="doc-signatures">
                 <div class="doc-sign-col"><p>Sinovni o'tkazdi: ${this.esc(unit.tester)}</p><p>imzo: _______________</p></div>
                 <div class="doc-sign-col"><p>Direktor: ${this.esc(company.director) || '____________________'}</p><p>imzo: _______________</p></div>
@@ -592,6 +628,7 @@ class DocumentManager {
             case 'reconciliation-act': return this.buildReconciliationAct(data);
             case 'test-report': return this.buildTestReport(data);
             case 'passport': return this.buildPassport(data);
+            case 'warranty-card': return this.buildWarrantyCard(data);
             default: return '';
         }
     }

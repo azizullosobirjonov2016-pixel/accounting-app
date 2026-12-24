@@ -127,6 +127,12 @@ class APIClient {
     addInvoice(invoice) { return this.request('POST', '/invoices', invoice); }
     deleteInvoice(id) { return this.request('DELETE', `/invoices/${id}`); }
 
+    getWarrantyClaims() { return this.request('GET', '/warranty'); }
+    getWarrantyUnit(serial) { return this.request('GET', `/warranty/unit/${encodeURIComponent(serial)}`); }
+    addWarrantyClaim(claim) { return this.request('POST', '/warranty', claim); }
+    closeWarrantyClaim(id, data) { return this.request('POST', `/warranty/${id}/close`, data); }
+    deleteWarrantyClaim(id) { return this.request('DELETE', `/warranty/${id}`); }
+
     getQuality(idOrSerial) { return this.request('GET', `/quality/${encodeURIComponent(idOrSerial)}`); }
 
     // ==================== SAVDO (buyurtma, sotuv, to'lov, yetkazish) ====================

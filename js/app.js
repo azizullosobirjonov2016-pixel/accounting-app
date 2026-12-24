@@ -51,9 +51,9 @@ class AccountingApp {
         const byRole = {
             admin: all,
             manager: all,
-            foreman: ['production', 'inventory'],
+            foreman: ['production', 'inventory', 'warranty'],
             storekeeper: ['inventory', 'suppliers'],
-            seller: ['orders', 'clients', 'inventory', 'sales', 'documents'],
+            seller: ['orders', 'clients', 'inventory', 'warranty', 'sales', 'documents'],
             accountant: all.filter(t => !['activity', 'settings'].includes(t))
         };
         return byRole[this.currentUser.role] || [];
@@ -484,6 +484,31 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('barcodeListBtn').addEventListener('click', () => this.openBarcodes());
+        document.getElementById('barcodeSource').addEventListener('change', () => this.loadBarcodeRows());
+        document.getElementById('barcodeSearch').addEventListener('input', () => this.filterBarcodeRows());
+        document.getElementById('barcodeAll').addEventListener('change', (e) => {
+            document.querySelectorAll('#barcodeTableBody tr').forEach(tr => {
+                if (tr.style.display !== 'none') tr.querySelector('input[type=checkbox]').checked = e.target.checked;
+            });
+        });
+        document.getElementById('barcodePrintBtn').addEventListener('click', () => this.previewBarcodes());
+        document.getElementById('warrantySerial').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') this.lookupWarranty();
+        });
+        document.getElementById('warrantyLookupBtn').addEventListener('click', () => this.lookupWarranty());
+        document.getElementById('warrantyForm').addEventListener('submit', (e) => this.handleAddClaim(e));
+        document.getElementById('warrantySearch').addEventListener('input', () => this.renderClaims());
+        document.getElementById('warrantyFilter').addEventListener('change', () => this.renderClaims());
+        document.getElementById('warrantyPartAddBtn').addEventListener('click', () => this.addWarrantyPart());
+        document.getElementById('warrantyResult').addEventListener('change', () => this.toggleWarrantyParts());
+        document.getElementById('warrantyCloseForm').addEventListener('submit', (e) => this.handleCloseClaim(e));
+        this.onScan('movementScan', (code) => this.scanMovement(code));
+        this.onScan('orderScan', (code) => this.scanOrder(code));
+        document.getElementById('productForm').addEventListener('keydown', (e) => {
+            // Skaner koddan keyin Enter yuboradi - yarim to'ldirilgan forma saqlanib ketmasin
+            if (e.key === 'Enter' && e.target.id === 'productBarcode') e.preventDefault();
+        });
         document.getElementById('stageTests').addEventListener('input', () => this.checkTests());
         document.getElementById('qualityPrintBtn').addEventListener('click', () => this.printQualityDocument());
         document.getElementById('purchaseExportBtn').addEventListener('click', () => this.exportPurchaseList());
@@ -551,7 +576,7 @@ class AccountingApp {
                 return;
             }
             // Hujjat oynasi dona yoki savdo oynasi ustida ochiladi - avval u yopiladi
-            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal']
+            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal', 'barcodeModal', 'warrantyModal']
                 .map(id => document.getElementById(id)).find(modal => modal.style.display === 'block');
             if (opened) opened.style.display = 'none';
         });
@@ -717,6 +742,8 @@ class AccountingApp {
             return this.displayTransactions();
         } else if (tabName === 'orders') {
             return this.loadOrders();
+        } else if (tabName === 'warranty') {
+            return this.loadWarranty();
         } else if (tabName === 'sales') {
             return this.loadSales();
         } else if (tabName === 'payroll') {
@@ -874,7 +901,7 @@ class AccountingApp {
             <table class="transactions-table">
                 <thead><tr><th>Mahsulot</th><th>Miqdor</th><th>Narxi</th><th>Summa</th></tr></thead>
                 <tbody>${sale.lineItems.map(l => `<tr>
-                    <td>${esc(l.productName)}${(l.serials || []).map(n => `<br><small>${esc(n)}</small> ${this.qualityButtons(n)}`).join('')}</td>
+                    <td>${esc(l.productName)}${(l.serials || []).map(n => `<br><small>${esc(n)}</small> ${this.qualityButtons(n, true)}`).join('')}</td>
                     <td>${esc(l.quantity)} ${esc(l.unit)}</td><td>${money(l.price)}</td><td>${money(l.quantity * l.price)}</td></tr>`).join('')}</tbody>
             </table>
             <p>QQS ${esc(sale.vatRate || 0)}%: ${money(sale.vatAmount || 0)}. Jami: <strong>${money(sale.total)}</strong>.
@@ -2197,22 +2224,20 @@ class AccountingApp {
         this.toggleDefectField();
     }
 
-    qualityButtons(serial) {
+    qualityButtons(serial, sold = false) {
         const button = (type, label) => `<button type="button" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.openQualityDocument('${type}', '${esc(serial)}')">${label}</button>`;
-        return `${button('test-report', '📋 Bayonnoma')} ${button('passport', '📘 Pasport')}`;
+        return `${button('test-report', '📋 Bayonnoma')} ${button('passport', '📘 Pasport')}${sold ? ` ${button('warranty-card', '🛡️ Kafolat taloni')}` : ''}`;
     }
 
     async openQualityDocument(type, serial) {
         try {
-            const [unit, companyInfo] = await Promise.all([api.getQuality(serial), api.getCompanyInfo()]);
-            document.getElementById('qualityPreview').innerHTML =
-                documentManager.build(type, { unit, company: this.companyInfoToDocCompany(companyInfo) });
+            const [unit, companyInfo] = await Promise.all([
+                type === 'warranty-card' ? api.getWarrantyUnit(serial) : api.getQuality(serial), api.getCompanyInfo()]);
+            this.showPrintPreview(documentManager.build(type, { unit, company: this.companyInfoToDocCompany(companyInfo) }),
+                `${{ passport: 'Pasport', 'test-report': 'Bayonnoma', 'warranty-card': 'Kafolat' }[type]}_${serial}`);
         } catch (err) {
             await this.alertDialog(err.message, 'Hujjat ochilmadi');
-            return;
         }
-        this.qualityFileName = `${type === 'passport' ? 'Pasport' : 'Bayonnoma'}_${serial}`;
-        document.getElementById('qualityModal').style.display = 'block';
     }
 
     // Brauzer PDF fayl nomini sahifa sarlavhasidan oladi
@@ -3577,10 +3602,11 @@ class AccountingApp {
 
         try {
             const [clients, suppliers, products, transactions, invoices, employees,
-                productionRecipes, productionOrders, documents, units, sales] = await Promise.all([
+                productionRecipes, productionOrders, documents, units, sales, claims] = await Promise.all([
                 api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits(), api.getSales()
+                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits(), api.getSales(), api.getWarrantyClaims()
             ]);
+            await Promise.all(claims.map(w => api.deleteWarrantyClaim(w.id)));
             await Promise.all(documents.map(d => api.deleteDocument(d.id)));
             // Mahsulotlar avval bekor qilinadi - aks holda sotilib ketgan mahsulot buyurtmasini bekor qilib bo'lmaydi
             await Promise.all(products.map(p => api.deleteProduct(p.id)));
@@ -3640,7 +3666,7 @@ class AccountingApp {
     async exportProductsToExcel() {
         const products = await api.getProducts();
         const rows = products.map(p => ({
-            name: p.name, category: this.getCategoryLabel(p.category), unit: p.unit,
+            name: p.name, category: this.getCategoryLabel(p.category), unit: p.unit, barcode: p.barcode,
             minStock: p.minStock, purchasePrice: p.purchasePrice, sellingPrice: p.sellingPrice,
             default_currency: p.default_currency, stock: p.stock
         }));
@@ -3657,16 +3683,21 @@ class AccountingApp {
             let imported = 0;
             for (const r of rows) {
                 if (!r.name) continue;
-                await api.addProduct({
-                    name: r.name,
-                    category: this.resolveProductCategory(r.category),
-                    unit: r.unit || 'dona',
-                    minStock: r.minStock || 10,
-                    purchasePrice: r.purchasePrice || 0,
-                    sellingPrice: r.sellingPrice || 0,
-                    default_currency: r.default_currency || defaultCurrency
-                });
-                imported++;
+                try {
+                    await api.addProduct({
+                        name: r.name,
+                        category: this.resolveProductCategory(r.category),
+                        unit: r.unit || 'dona',
+                        barcode: r.barcode || '',
+                        minStock: r.minStock || 10,
+                        purchasePrice: r.purchasePrice || 0,
+                        sellingPrice: r.sellingPrice || 0,
+                        default_currency: r.default_currency || defaultCurrency
+                    });
+                    imported++;
+                } catch (err) {
+                    errors.push(`${r.name}: ${err.message}`);
+                }
             }
             await this.loadInventory();
             await this.updateProductDropdowns();
@@ -4237,6 +4268,264 @@ class AccountingApp {
             this.formatNumber(purchase.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0));
     }
 
+    // SHTRIX-KOD: skaner klaviatura kabi kodni yozib, Enter bosadi
+    onScan(inputId, handler) {
+        document.getElementById(inputId).addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const code = e.target.value.trim();
+            if (!code) return;
+            e.target.value = '';
+            handler(code);
+        });
+    }
+
+    async scanMovement(code) {
+        const product = (await api.getProducts()).find(p => p.barcode === code);
+        if (!product) {
+            this.showMessage(`${code} kodli mahsulot topilmadi`, 'error');
+            return;
+        }
+        document.getElementById('movementProduct').value = product.id;
+        document.getElementById('movementQuantity').focus();
+    }
+
+    // Bir mahsulot qayta skanerlansa miqdori oshadi
+    scanOrder(code) {
+        const product = this.saleProducts.find(p => p.barcode === code);
+        if (!product) {
+            this.showMessage(`${code} kodli mahsulot topilmadi`, 'error');
+            return;
+        }
+        const rows = () => [...document.querySelectorAll('#orderRows .material-row')];
+        const same = rows().find(r => r.querySelector('.order-product').value === product.id);
+        if (same) {
+            const quantity = same.querySelector('.order-quantity');
+            quantity.value = (parseFloat(quantity.value) || 0) + 1;
+        } else {
+            if (!rows().some(r => !r.querySelector('.order-product').value)) this.addOrderRow();
+            const select = rows().find(r => !r.querySelector('.order-product').value).querySelector('.order-product');
+            select.value = product.id;
+            select.dispatchEvent(new Event('change'));
+        }
+        this.updateOrderTotal();
+    }
+
+    async openBarcodes() {
+        document.getElementById('barcodeSource').value = 'products';
+        document.getElementById('barcodeSearch').value = '';
+        document.getElementById('barcodeModal').style.display = 'block';
+        await this.loadBarcodeRows();
+    }
+
+    async loadBarcodeRows() {
+        document.getElementById('barcodeAll').checked = false;
+        const products = await api.getProducts();
+        if (document.getElementById('barcodeSource').value === 'units') {
+            const names = new Map(products.map(p => [p.id, p.name]));
+            this.barcodeRows = (await api.getProductionUnits()).filter(u => u.status === 'done')
+                .map(u => ({ code: u.serial, name: names.get(u.productId) || '', unit: 'dona' }));
+        } else {
+            this.barcodeRows = products.map(p => ({ code: p.barcode, name: p.name, unit: p.unit || '' }));
+        }
+        document.getElementById('barcodeTableBody').innerHTML = this.barcodeRows.length === 0
+            ? '<tr><td colspan="4" class="empty-state">Ro\'yxat bo\'sh</td></tr>'
+            : this.barcodeRows.map((r, i) => `
+                <tr data-index="${i}">
+                    <td><input type="checkbox" aria-label="Tanlash"></td>
+                    <td>${esc(r.name)}</td>
+                    <td style="text-align: center;">${barcode.svg(r.code, { height: 9 })}<br><small>${esc(r.code)}</small></td>
+                    <td><input type="number" min="1" max="500" step="1" value="1" style="width: 5rem;" aria-label="Yorliq soni"></td>
+                </tr>`).join('');
+    }
+
+    filterBarcodeRows() {
+        const term = document.getElementById('barcodeSearch').value.trim().toLowerCase();
+        document.querySelectorAll('#barcodeTableBody tr[data-index]').forEach(tr => {
+            const row = this.barcodeRows[tr.dataset.index];
+            tr.style.display = `${row.name} ${row.code}`.toLowerCase().includes(term) ? '' : 'none';
+        });
+    }
+
+    async previewBarcodes() {
+        const selected = [...document.querySelectorAll('#barcodeTableBody tr[data-index]')]
+            .filter(tr => tr.querySelector('input[type=checkbox]').checked)
+            .map(tr => ({
+                ...this.barcodeRows[tr.dataset.index],
+                copies: Math.min(500, Math.max(1, parseInt(tr.querySelector('input[type=number]').value, 10) || 1))
+            }));
+        if (!selected.length) {
+            await this.alertDialog('Avval mahsulotlarni belgilang', 'Shtrix-kod');
+            return;
+        }
+        const format = document.getElementById('barcodeFormat').value;
+        const label = (r) => `<div class="barcode-label"><div class="barcode-name">${esc(r.name)}</div>${barcode.svg(r.code, { maxWidth: 54, height: 16 })}<div>${esc(r.code)}</div></div>`;
+        const html = format === 'list'
+            ? `<div class="doc-header"><div class="doc-title">SHTRIX-KODLAR RO'YXATI</div><div class="doc-meta">Sana: ${documentManager.formatDate(this.today())}</div></div>
+               <table class="doc-table"><thead><tr><th>#</th><th>Nomi</th><th>Birlik</th><th>Shtrix-kod</th></tr></thead><tbody>${selected.map((r, i) => `
+                   <tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.unit)}</td><td style="text-align: center;">${barcode.svg(r.code, { maxWidth: 60, height: 12 })}<br>${esc(r.code)}</td></tr>`).join('')}</tbody></table>`
+            : `<div class="barcode-labels ${format === 'roll' ? 'barcode-roll' : ''}">${selected.flatMap(r => Array(r.copies).fill(label(r))).join('')}</div>`;
+        this.showPrintPreview(html, 'Shtrix-kodlar', format === 'roll' ? '@page { size: 58mm 40mm; margin: 0; }' : '');
+    }
+
+    showPrintPreview(html, fileName, pageCss = '') {
+        document.getElementById('qualityPreview').innerHTML = html;
+        document.getElementById('printPageStyle').textContent = pageCss;
+        this.qualityFileName = fileName;
+        document.getElementById('qualityModal').style.display = 'block';
+    }
+
+    // KAFOLAT
+    async loadWarranty() {
+        this.claims = await api.getWarrantyClaims();
+        this.renderClaims();
+    }
+
+    claimStatus(w) {
+        if (w.status === 'open') return '🟡 Ochiq';
+        return { free: '✅ Bepul ta\'mir', paid: '💵 Pullik ta\'mir', rejected: '❌ Rad etildi' }[w.result];
+    }
+
+    renderClaims() {
+        const term = document.getElementById('warrantySearch').value.trim().toLowerCase();
+        const filter = document.getElementById('warrantyFilter').value;
+        const rows = this.claims.filter(w => (!filter || w.status === filter)
+            && `${w.number} ${w.serial} ${w.clientName} ${w.complaint}`.toLowerCase().includes(term));
+        const canClose = ['admin', 'manager', 'foreman'].includes(this.currentUser.role);
+        document.getElementById('warrantyTableBody').innerHTML = rows.length === 0
+            ? '<tr><td colspan="7" class="empty-state">Murojaat yo\'q</td></tr>'
+            : rows.map(w => `
+                <tr>
+                    <td>${esc(w.number)}<br><small>${esc(w.date)}</small></td>
+                    <td>${esc(w.serial)}<br><small>${esc(w.productName)}</small></td>
+                    <td>${esc(w.clientName)}<br><small>${esc(w.phone)}</small></td>
+                    <td>${esc(w.complaint)}</td>
+                    <td>${w.covered ? '✅' : '❌ tugagan'}<br><small>${esc(w.warrantyUntil)} gacha</small></td>
+                    <td>${this.claimStatus(w)}${w.resolution ? `<br><small>${esc(w.resolution)}</small>` : ''}${w.parts.length ? `<br><small>Qismlar: ${esc(this.materialText(w.parts))}</small>` : ''}${w.cost ? `<br><small>${this.formatNumber(w.cost)} so'm</small>` : ''}</td>
+                    <td>
+                        ${w.status === 'open' && canClose ? `<button class="btn btn-primary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.openCloseClaim('${w.id}')">Yopish</button>` : ''}
+                        ${this.canDelete() ? `<button class="btn btn-danger" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.cancelClaim('${w.id}')">Bekor</button>` : ''}
+                    </td>
+                </tr>`).join('');
+    }
+
+    async lookupWarranty() {
+        const serial = document.getElementById('warrantySerial').value.trim();
+        const form = document.getElementById('warrantyForm');
+        const info = document.getElementById('warrantyInfo');
+        form.style.display = 'none';
+        info.innerHTML = '';
+        if (!serial) return;
+        let unit;
+        try {
+            unit = await api.getWarrantyUnit(serial);
+        } catch (err) {
+            info.innerHTML = `<p>⚠️ ${esc(err.message)}</p>`;
+            return;
+        }
+        this.warrantyUnit = unit;
+        const active = this.today() <= unit.warrantyUntil;
+        info.innerHTML = `
+            <p><strong>${esc(unit.productName)}, ${esc(unit.serial)}</strong><br>
+            Xaridor: ${esc(unit.buyer || '-')} ${esc(unit.buyerPhone)}<br>
+            Sotilgan: ${esc(unit.soldAt)} (${esc(unit.invoiceNumber)})<br>
+            ${active ? '✅ Kafolat amal qiladi' : '❌ Kafolat tugagan'}: ${esc(unit.warrantyUntil)} gacha<br>
+            Oldingi murojaatlar: ${unit.claims.length ? esc(unit.claims.map(w => `${w.number} (${w.complaint})`).join('; ')) : 'yo\'q'}</p>
+            ${this.qualityButtons(unit.serial, true)}`;
+        form.reset();
+        document.getElementById('warrantyDate').value = this.today();
+        document.getElementById('warrantyPhone').value = unit.buyerPhone;
+        if (['admin', 'manager', 'foreman', 'seller'].includes(this.currentUser.role)) form.style.display = '';
+    }
+
+    async handleAddClaim(e) {
+        e.preventDefault();
+        let claim;
+        try {
+            claim = await this.withLoading(document.getElementById('warrantySubmitBtn'), () => api.addWarrantyClaim({
+                serial: this.warrantyUnit.serial,
+                date: document.getElementById('warrantyDate').value,
+                phone: document.getElementById('warrantyPhone').value,
+                complaint: document.getElementById('warrantyComplaint').value
+            }));
+        } catch (err) {
+            await this.alertDialog(err.message, 'Murojaat ochilmadi');
+            return;
+        }
+        document.getElementById('warrantySerial').value = '';
+        await this.lookupWarranty();
+        await this.loadWarranty();
+        this.showMessage(`${claim.number} murojaat ochildi`, 'success');
+    }
+
+    async openCloseClaim(id) {
+        const claim = this.claims.find(w => w.id === id);
+        this.closingClaim = claim;
+        this.partProducts = await api.getProducts();
+        document.getElementById('warrantyCloseForm').reset();
+        document.getElementById('warrantyParts').innerHTML = '';
+        document.getElementById('warrantyModalTitle').textContent = `${claim.number}: ${claim.serial}`;
+        document.getElementById('warrantyModalInfo').textContent =
+            `${claim.complaint}. ${claim.covered ? `Kafolat amal qiladi, ${claim.warrantyUntil} gacha` : `Kafolat ${claim.warrantyUntil} da tugagan`}.`;
+        document.getElementById('warrantyResult').value = claim.covered ? 'free' : 'paid';
+        this.toggleWarrantyParts();
+        document.getElementById('warrantyModal').style.display = 'block';
+    }
+
+    toggleWarrantyParts() {
+        const rejected = document.getElementById('warrantyResult').value === 'rejected';
+        if (rejected) document.getElementById('warrantyParts').innerHTML = '';
+        document.getElementById('warrantyPartAddBtn').style.display = rejected ? 'none' : '';
+    }
+
+    addWarrantyPart() {
+        const row = document.createElement('div');
+        row.className = 'material-row';
+        row.innerHTML = `
+            <div class="form-grid material-row-grid">
+                <div><label>Almashtirilgan qism:</label><select class="part-product" required>
+                    <option value="">-- Tanlang --</option>
+                    ${this.partProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (qoldiq ${esc(p.stock || 0)} ${esc(p.unit || '')})</option>`).join('')}
+                </select></div>
+                <div><label>Miqdor:</label><input type="number" class="part-quantity" min="0" step="any" value="1" required></div>
+                <div class="material-row-actions"><button type="button" class="btn btn-danger">O'chirish</button></div>
+            </div>`;
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        document.getElementById('warrantyParts').appendChild(row);
+    }
+
+    async handleCloseClaim(e) {
+        e.preventDefault();
+        try {
+            await this.withLoading(document.getElementById('warrantyCloseBtn'), () => api.closeWarrantyClaim(this.closingClaim.id, {
+                result: document.getElementById('warrantyResult').value,
+                resolution: document.getElementById('warrantyResolution').value,
+                parts: [...document.querySelectorAll('#warrantyParts .material-row')].map(r => ({
+                    productId: r.querySelector('.part-product').value, quantity: r.querySelector('.part-quantity').value
+                }))
+            }));
+        } catch (err) {
+            await this.alertDialog(err.message, 'Murojaat yopilmadi');
+            return;
+        }
+        document.getElementById('warrantyModal').style.display = 'none';
+        await this.loadWarranty();
+        this.showMessage(`${this.closingClaim.number} yopildi`, 'success');
+    }
+
+    async cancelClaim(id) {
+        const claim = this.claims.find(w => w.id === id);
+        if (!(await this.confirmDialog(`${claim.number} bekor qilinsinmi?${claim.parts.length ? ' Yozilgan qismlar omborga qaytadi.' : ''}`))) return;
+        try {
+            await api.deleteWarrantyClaim(id);
+        } catch (err) {
+            this.showMessage('Bekor qilishda xato: ' + err.message, 'error');
+            return;
+        }
+        await this.loadWarranty();
+        this.showMessage(`${claim.number} bekor qilindi`, 'success');
+    }
+
     exportPurchaseList() {
         excelManager.exportRows('purchase', this.purchaseList.map(p => ({ ...p, orders: p.orders.join(', ') })));
     }
@@ -4271,6 +4560,7 @@ class AccountingApp {
             name: document.getElementById('productName').value,
             category: document.getElementById('productCategory').value,
             unit: document.getElementById('productUnit').value,
+            barcode: document.getElementById('productBarcode').value.trim(),
             minStock: parseFloat(document.getElementById('minStock').value) || 10,
             // Narxni rahbar qo'yadi; boshqalarda maydon yashirin, server eski narxni saqlaydi
             ...(this.canDelete() && {
@@ -4290,7 +4580,7 @@ class AccountingApp {
                 }
             });
         } catch (err) {
-            this.showMessage('Mahsulotni saqlashda xato: ' + err.message, 'error');
+            await this.alertDialog(err.message, 'Mahsulot saqlanmadi');
             return;
         }
 
@@ -4403,7 +4693,7 @@ class AccountingApp {
         let products = await api.getProducts();
 
         if (searchTerm) {
-            products = products.filter(p => p.name.toLowerCase().includes(searchTerm));
+            products = products.filter(p => p.name.toLowerCase().includes(searchTerm) || (p.barcode || '').toLowerCase().includes(searchTerm));
         }
 
         if (categoryFilter) {
@@ -4477,6 +4767,7 @@ class AccountingApp {
         document.getElementById('productCategory').value = product.category || '';
         document.getElementById('productUnit').value = product.unit || 'dona';
         document.getElementById('minStock').value = product.minStock ?? 10;
+        document.getElementById('productBarcode').value = product.barcode || '';
         document.getElementById('purchasePrice').value = product.purchasePrice ?? 0;
         document.getElementById('sellingPrice').value = product.sellingPrice ?? 0;
         const currencySelect = document.getElementById('productCurrency');
@@ -4584,6 +4875,7 @@ class AccountingApp {
             'client_payment': '💳 Mijoz to\'lovi',
             'services': '🔧 Xizmatlar',
             'materials': '📋 Materiallar xaridi',
+            'warranty': '🛡️ Kafolat ta\'miri',
             'cogs': '🏷️ Sotilgan mahsulot tannarxi (COGS)',
             'salaries': '👥 Ishchilarga ish haqi',
             'social_tax': '🏛️ Ijtimoiy soliq (ISHV)',

@@ -259,7 +259,16 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Sinov bayonnomasi va pasport: donaning oynasidan va Savdo oynasidan chop etiladi yoki PDF saqlanadi
 - Pasportdagi texnik ko'rsatkichlar va kafolat muddati Sozlamalarda. Boshlang'ich qiymatlar dastlabki hisob, tajriba nusxadan keyin tekshirilsin
 - Ko'rsatkichlar hozircha bitta model uchun. Sinov natijasisiz yopilgan eski donalarga hujjat chiqmaydi
-- Hali yo'q: kafolat (murojaatlar, kafolat taloni), pasportga sotilgan sana va xaridorni avtomatik yozish
+
+## 📌 2026-12-24: shtrix-kod va kafolat
+
+- Har bir mahsulotda shtrix-kod: zavod kodi kiritiladi yoki dastur ichki EAN-13 beradi (eski mahsulotlarga ham). Seriyali donada seriya raqami Code 128 (`js/barcode.js`)
+- Ombor > "Shtrix-kodlar": ro'yxat (A4), yorliqlar (A4), yorliq printeri (58×40 mm). Skaner: ombor qidiruvi, kirim/chiqim, buyurtma, kafolat
+- Kafolat: seriya raqami bo'yicha muddat, murojaat, bepul/pullik/rad, almashtirilgan qism ombordan chiqadi, tannarxi 9030 ga yoziladi. Muddati o'tganiga bepul ta'mirni faqat rahbar/menejer yopadi
+- Kafolat taloni; pasportda sotilgan sana va xaridor avtomatik
+- Pullik ta'mir puli avtomatik yozilmaydi, buxgalter tranzaksiya sifatida kiritadi
+- Ichki kodlar faqat korxona ichida ishlaydi; do'kon tarmoqlariga sotish uchun GS1 kodi kerak
+- Hali yo'q: ishchi unumdorligi va brak hisobotlari, bank kirimini savdo to'loviga bog'lash, repodagi avtomatik testlar, Docker
 
 ## 📞 Support
 

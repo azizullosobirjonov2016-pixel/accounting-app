@@ -26,6 +26,7 @@ class ExcelManager {
                     { key: 'name', label: 'Nomi', required: true, type: 'string' },
                     { key: 'category', label: 'Kategoriya', required: false, type: 'string' },
                     { key: 'unit', label: 'Birlik', required: false, type: 'string' },
+                    { key: 'barcode', label: 'Shtrix-kod', required: false, type: 'string' },
                     { key: 'minStock', label: 'Min. zahira', required: false, type: 'number' },
                     { key: 'purchasePrice', label: 'Sotib olish narxi', required: false, type: 'number' },
                     { key: 'sellingPrice', label: 'Sotish narxi', required: false, type: 'number' },
