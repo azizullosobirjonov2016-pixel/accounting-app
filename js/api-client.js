@@ -165,6 +165,7 @@ class APIClient {
     getProductionUnit(idOrSerial) { return this.request('GET', `/production/units/${encodeURIComponent(idOrSerial)}`); }
     addProductionUnits(batch) { return this.request('POST', '/production/units', batch); }
     recordProductionStage(id, entry) { return this.request('POST', `/production/units/${id}/stage`, entry); }
+    getProductionReport(from, to) { return this.request('GET', `/production/report?from=${from}&to=${to}`); }
     getProductionSummary(month) { return this.request('GET', `/production/summary?month=${month}`); }
     deleteProductionUnit(id) { return this.request('DELETE', `/production/units/${id}`); }
 

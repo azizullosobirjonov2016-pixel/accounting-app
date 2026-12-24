@@ -1179,6 +1179,15 @@ tbody tr:hover {
         break-inside: avoid;
     }
 
+    #qualityPreview h3,
+    #qualityPreview h3 + .excel-hint {
+        break-after: avoid;
+    }
+
+    #qualityPreview .doc-table {
+        font-size: 0.8rem;
+    }
+
     body * {
         visibility: hidden;
     }
@@ -1212,6 +1221,7 @@ tbody tr:hover {
 
     #qualityModal .document-preview {
         position: static;
+        max-width: none;
         margin: 0;
         min-height: 0;
     }

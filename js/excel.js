@@ -124,6 +124,17 @@ class ExcelManager {
         XLSX.writeFile(wb, fileName);
     }
 
+    // sheets: [{ name, header: [], rows: [[]] }]
+    exportSheets(filePrefix, sheets) {
+        const wb = XLSX.utils.book_new();
+        sheets.forEach(({ name, header, rows }) => {
+            const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+            ws['!cols'] = header.map(() => ({ wch: 20 }));
+            XLSX.utils.book_append_sheet(wb, ws, name);
+        });
+        XLSX.writeFile(wb, `${filePrefix}.xlsx`);
+    }
+
     downloadTemplate(entity) {
         const schema = this.getSchema(entity);
         const header = schema.columns.map(c => c.label);

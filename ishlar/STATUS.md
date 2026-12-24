@@ -268,7 +268,13 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Kafolat taloni; pasportda sotilgan sana va xaridor avtomatik
 - Pullik ta'mir puli avtomatik yozilmaydi, buxgalter tranzaksiya sifatida kiritadi
 - Ichki kodlar faqat korxona ichida ishlaydi; do'kon tarmoqlariga sotish uchun GS1 kodi kerak
-- Hali yo'q: ishchi unumdorligi va brak hisobotlari, bank kirimini savdo to'loviga bog'lash, repodagi avtomatik testlar, Docker
+- Hali yo'q: bank kirimini savdo to'loviga bog'lash, repodagi avtomatik testlar, Docker
+
+## 📌 2026-12-24: sex hisoboti
+
+- "Sex hisoboti" bo'limi: oylik chiqarish, tannarx va foyda, ishchi unumi (norma / haqiqiy soat), bosqichlar, brak sabablari va yo'qotish. Excel va bosma
+- Foyda faqat seriya raqamli donalar bo'yicha: QQSsiz sotuv narxi minus to'liq tannarx. Umumiy korxona foydasi "Hisobotlar"da
+- Brak sababini yozishda avvalgi sabablar taklif qilinadi
 
 ## 📞 Support
 

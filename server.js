@@ -638,6 +638,7 @@ const ACCESS_RULES = [
     // Bosqichsiz ishlab chiqarish sinovni chetlab o'tadi - ustaga berilmaydi; buxgalterga faktura importi uchun kerak
     ['POST', /^\/production\/orders$/, [B, M]],
     ['GET', /^\/production\/summary$/, [B, M]],
+    ['GET', /^\/production\/report$/, [F, B, M]],
     ['GET', /^\/quality\/[^/]+$/, [F, S, B, M]],
     ['GET', /^\/warranty(\/unit\/[^/]+)?$/, [F, S, B, M]],
     ['POST', /^\/warranty$/, [F, S, M]],
@@ -1988,6 +1989,104 @@ app.get('/api/production/summary', authenticate, async (req, res) => {
             scrapLoss,
             avgCostWithScrap: done.length ? (total(done) + scrapLoss) / done.length : 0
         });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Oylar bo'yicha chiqarish va foyda, ishchi unumi, bosqichlar, brak sabablari. from/to - YYYY-MM.
+// Tayyor/yaroqsiz dona yakunlangan oyiga, ishchi va brak yozuvlari qayd etilgan oyiga, sotuv faktura oyiga tushadi.
+app.get('/api/production/report', authenticate, async (req, res) => {
+    try {
+        const { from, to } = req.query;
+        const isMonth = (m) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m || '');
+        if (!isMonth(from) || !isMonth(to)) return res.status(400).json({ error: "from va to YYYY-MM ko'rinishida bo'lishi kerak" });
+        const index = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1;
+        const span = index(to) - index(from) + 1;
+        if (span < 1 || span > 24) return res.status(400).json({ error: "Davr 1 oydan 24 oygacha bo'lsin" });
+        const withCost = canSeeCost(req.user);
+        const inRange = (date) => { const m = String(date || '').slice(0, 7); return m >= from && m <= to; };
+
+        const [settings, units, log, invoices, claims] = await Promise.all([
+            getSettingsObject(),
+            dbAll('SELECT * FROM production_units WHERE cancelledAt IS NULL'),
+            dbAll('SELECT * FROM production_stage_log ORDER BY createdAt, rowid'),
+            dbAll('SELECT id, date, lines FROM invoices WHERE cancelledAt IS NULL'),
+            dbAll('SELECT date, cost FROM warranty_claims WHERE cancelledAt IS NULL')
+        ]);
+        const unitById = new Map(units.map(u => [u.id, u]));
+        const logByUnit = new Map(units.map(u => [u.id, []]));
+        // Bekor qilingan dona yozuvlari xato kiritilgan deb hisoblanadi
+        log.forEach(l => logByUnit.has(l.unitId) && logByUnit.get(l.unitId).push(l));
+        const costOf = (u) => actualCost(u, logByUnit.get(u.id), settings);
+        const percent = (part, whole) => (whole > 0 ? (part / whole) * 100 : null);
+
+        const months = Array.from({ length: span }, (_, i) => {
+            const n = index(from) + i;
+            const month = `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+            const at = (date) => String(date || '').slice(0, 7) === month;
+            const finished = units.filter(u => at(u.completedAt));
+            const done = finished.filter(u => u.status === 'done').map(costOf);
+            const scrapped = finished.filter(u => u.status === 'scrapped').length;
+            const monthClaims = claims.filter(c => at(c.date));
+            const row = {
+                month, done: done.length, scrapped, scrapRate: percent(scrapped, done.length + scrapped),
+                avgHours: done.length ? done.reduce((s, c) => s + c.hours, 0) / done.length : null, claims: monthClaims.length
+            };
+            if (!withCost) return row;
+            // Foyda faqat seriya raqamli donalar bo'yicha: QQSsiz sotuv narxi minus to'liq haqiqiy tannarx
+            let sold = 0, revenue = 0, soldCost = 0;
+            invoices.filter(i => at(i.date)).forEach(i => JSON.parse(i.lines || '[]').forEach(l => (l.unitIds || []).forEach(id => {
+                if (!unitById.has(id)) return;
+                sold += 1;
+                revenue += Number(l.price) || 0;
+                soldCost += costOf(unitById.get(id)).total;
+            })));
+            return {
+                ...row, avgCost: done.length ? done.reduce((s, c) => s + c.total, 0) / done.length : null,
+                sold, revenue, soldCost, profit: revenue - soldCost, claimCost: monthClaims.reduce((s, c) => s + (c.cost || 0), 0)
+            };
+        });
+
+        const entries = log.filter(l => unitById.has(l.unitId) && inRange(l.createdAt));
+        const normOf = (l) => PRODUCTION_STAGES[l.stage - 1].normHours;
+        const moneyOf = (l) => (l.laborCost || 0) + (l.energyCost || 0);
+        const group = (rows, keyOf) => {
+            const map = new Map();
+            rows.forEach(l => { const k = keyOf(l); map.has(k) ? map.get(k).push(l) : map.set(k, [l]); });
+            return [...map.values()];
+        };
+        const totals = (rows) => {
+            const passed = rows.filter(l => l.result === 'pass');
+            const hours = rows.reduce((s, l) => s + (l.hours || 0), 0);
+            const normHours = passed.reduce((s, l) => s + normOf(l), 0);
+            return {
+                passed: passed.length, rework: rows.filter(l => l.result === 'rework').length, scrap: rows.filter(l => l.result === 'scrap').length,
+                hours: roundQty(hours), normHours: roundQty(normHours), productivity: percent(normHours, hours),
+                defectRate: percent(rows.length - passed.length, rows.length)
+            };
+        };
+        const workers = group(entries, l => l.employeeId).map(rows => ({
+            name: rows[rows.length - 1].employeeName, ...totals(rows),
+            ...(withCost && { laborCost: rows.reduce((s, l) => s + (l.laborCost || 0), 0) })
+        })).sort((a, b) => b.normHours - a.normHours);
+        const stages = PRODUCTION_STAGES.map(s => {
+            const t = totals(entries.filter(l => l.stage === s.stage));
+            return { stage: s.stage, name: s.name, normPerUnit: s.normHours, hoursPerUnit: t.passed ? t.hours / t.passed : null, ...t };
+        });
+        // Yo'qotish: brakka ketgan mehnat va elektr; yaroqsiz donada unga ketgan material va avvalgi bosqichlar ham
+        const lossOf = (l) => {
+            if (l.result !== 'scrap') return moneyOf(l);
+            const unit = unitById.get(l.unitId);
+            return moneyOf(l) + (unit.materialCost || 0) + logByUnit.get(unit.id).filter(x => x.result === 'pass').reduce((s, x) => s + moneyOf(x), 0);
+        };
+        const reasonKey = (text) => String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const defects = group(entries.filter(l => l.result !== 'pass'), l => `${l.stage}|${reasonKey(l.defectReason)}`).map(rows => ({
+            stage: rows[0].stage, stageName: PRODUCTION_STAGES[rows[0].stage - 1].name, reason: rows[0].defectReason || '',
+            rework: rows.filter(l => l.result === 'rework').length, scrap: rows.filter(l => l.result === 'scrap').length,
+            hours: roundQty(rows.reduce((s, l) => s + (l.hours || 0), 0)),
+            ...(withCost && { loss: rows.reduce((s, l) => s + lossOf(l), 0) })
+        })).sort((a, b) => (b.rework + b.scrap) - (a.rework + a.scrap) || (b.loss || 0) - (a.loss || 0));
+
+        res.json({ from, to, months, workers, stages, defects });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

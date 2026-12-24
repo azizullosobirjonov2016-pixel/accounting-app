@@ -51,7 +51,7 @@ class AccountingApp {
         const byRole = {
             admin: all,
             manager: all,
-            foreman: ['production', 'inventory', 'warranty'],
+            foreman: ['production', 'inventory', 'warranty', 'prodreport'],
             storekeeper: ['inventory', 'suppliers'],
             seller: ['orders', 'clients', 'inventory', 'warranty', 'sales', 'documents'],
             accountant: all.filter(t => !['activity', 'settings'].includes(t))
@@ -493,6 +493,10 @@ class AccountingApp {
             });
         });
         document.getElementById('barcodePrintBtn').addEventListener('click', () => this.previewBarcodes());
+        document.getElementById('prodReportForm').addEventListener('submit', (e) => { e.preventDefault(); this.loadProductionReport(); });
+        document.getElementById('prodReportExcelBtn').addEventListener('click', () => this.exportProductionReport());
+        document.getElementById('prodReportPrintBtn').addEventListener('click', () => this.printProductionReport());
+        document.getElementById('stageDefect').addEventListener('focus', () => this.loadDefectReasons());
         document.getElementById('warrantySerial').addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this.lookupWarranty();
         });
@@ -742,6 +746,8 @@ class AccountingApp {
             return this.displayTransactions();
         } else if (tabName === 'orders') {
             return this.loadOrders();
+        } else if (tabName === 'prodreport') {
+            return this.loadProductionReport();
         } else if (tabName === 'warranty') {
             return this.loadWarranty();
         } else if (tabName === 'sales') {
@@ -4373,6 +4379,105 @@ class AccountingApp {
         document.getElementById('printPageStyle').textContent = pageCss;
         this.qualityFileName = fileName;
         document.getElementById('qualityModal').style.display = 'block';
+    }
+
+    // ISHLAB CHIQARISH HISOBOTI
+    monthOffset(offset) {
+        const [y, m] = this.today().split('-').map(Number);
+        const n = y * 12 + m - 1 + offset;
+        return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+    }
+
+    async loadProductionReport() {
+        const from = document.getElementById('prodReportFrom');
+        const to = document.getElementById('prodReportTo');
+        if (!from.value) from.value = this.monthOffset(-5);
+        if (!to.value) to.value = this.monthOffset(0);
+        try {
+            this.prodReport = await api.getProductionReport(from.value, to.value);
+        } catch (err) {
+            await this.alertDialog(err.message, 'Hisobot ochilmadi');
+            return;
+        }
+        document.getElementById('prodReportContent').innerHTML = this.productionReportHtml('transactions-table');
+    }
+
+    // Ekran, bosma va Excel bir xil jadvallardan chiqadi. value - xom son, null - ma'lumot yo'q.
+    productionReportTables() {
+        const r = this.prodReport;
+        const cost = this.canSeeCost();
+        const num = (digits, suffix = '') => (v) => `${Number(v).toFixed(digits).replace(/\.?0+$/, (z) => (digits ? '' : z))}${suffix}`;
+        const text = { fmt: (v) => v };
+        const int = { fmt: num(0) };
+        const hours = { fmt: num(1) };
+        const pct = { fmt: num(1, '%') };
+        const money = { fmt: (v) => this.formatNumber(v) };
+        const table = (name, note, rows, columns) => ({ name, note, rows, columns: columns.filter(c => c[3] !== false) });
+        const sum = (key) => r.months.reduce((s, m) => s + (m[key] || 0), 0);
+        const done = sum('done');
+        const average = (key) => (done ? r.months.reduce((s, m) => s + (m[key] || 0) * m.done, 0) / done : null);
+        const total = {
+            month: 'Jami', done, scrapped: sum('scrapped'), scrapRate: done + sum('scrapped') ? (sum('scrapped') / (done + sum('scrapped'))) * 100 : null,
+            avgHours: average('avgHours'), avgCost: average('avgCost'), sold: sum('sold'), revenue: sum('revenue'), soldCost: sum('soldCost'),
+            profit: sum('profit'), claims: sum('claims'), claimCost: sum('claimCost')
+        };
+        return [
+            table('Oylar', cost ? "Foyda faqat seriya raqamli donalar bo'yicha: QQSsiz sotuv narxi minus haqiqiy tannarx. Kafolat xarajati alohida." : '', [...r.months, total], [
+                ['Oy', 'month', text], ['Tayyor', 'done', int], ['Yaroqsiz', 'scrapped', int], ['Yaroqsiz, %', 'scrapRate', pct], ['Soat/dona', 'avgHours', hours],
+                ["Tannarx/dona, so'm", 'avgCost', money, cost], ['Sotildi', 'sold', int, cost], ["Tushum, so'm", 'revenue', money, cost],
+                ["Sotilganlar tannarxi, so'm", 'soldCost', money, cost], ["Foyda, so'm", 'profit', money, cost],
+                ['Kafolat murojaati', 'claims', int], ["Kafolat xarajati, so'm", 'claimCost', money, cost]]),
+            table('Ishchilar', "Unum = yopilgan bosqichlar normasi / sarflangan soat. 100% dan yuqori bo'lsa, normadan tez.", r.workers, [
+                ['Ishchi', 'name', text], ['Yopgan bosqich', 'passed', int], ['Sarflangan soat', 'hours', hours], ['Norma soat', 'normHours', hours], ['Unum, %', 'productivity', pct],
+                ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Brak, %', 'defectRate', pct], ["Ish haqi xarajati, so'm", 'laborCost', money, cost]]),
+            table('Bosqichlar', "Haqiqiy soat brakka ketgan vaqtni ham o'z ichiga oladi.", r.stages.map(s => ({ ...s, title: `${s.stage}. ${s.name}` })), [
+                ['Bosqich', 'title', text], ['Yopilgan', 'passed', int], ['Norma, soat/dona', 'normPerUnit', hours], ['Haqiqiy, soat/dona', 'hoursPerUnit', hours],
+                ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Brak, %', 'defectRate', pct]]),
+            table('Brak sabablari', '', r.defects.map(d => ({ ...d, title: `${d.stage}. ${d.stageName}` })), [
+                ['Sabab', 'reason', text], ['Bosqich', 'title', text], ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Ketgan soat', 'hours', hours],
+                ["Yo'qotish, so'm", 'loss', money, cost]])
+        ];
+    }
+
+    productionReportHtml(tableClass) {
+        return this.productionReportTables().map(t => `
+            <h3 style="margin-top: 1.5rem;">${esc(t.name)}</h3>
+            ${t.note ? `<p class="excel-hint">${esc(t.note)}</p>` : ''}
+            <div style="overflow-x: auto;"><table class="${tableClass}">
+                <thead><tr>${t.columns.map(c => `<th>${esc(c[0])}</th>`).join('')}</tr></thead>
+                <tbody>${t.rows.length === 0 ? `<tr><td colspan="${t.columns.length}" class="empty-state">Bu davrda yozuv yo'q</td></tr>`
+                    : t.rows.map(row => `<tr>${t.columns.map(([, key, type]) => {
+                        const cell = row[key] === null || row[key] === undefined ? '-' : esc(type.fmt(row[key]));
+                        return `<td${key === 'month' ? ' style="white-space: nowrap;"' : ''}>${row.month === 'Jami' ? `<strong>${cell}</strong>` : cell}</td>`;
+                    }).join('')}</tr>`).join('')}</tbody>
+            </table></div>`).join('');
+    }
+
+    exportProductionReport() {
+        if (!this.prodReport) return;
+        const round = (v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v ?? '');
+        excelManager.exportSheets(`Ishlab_chiqarish_${this.prodReport.from}_${this.prodReport.to}`, this.productionReportTables().map(t => ({
+            name: t.name, header: t.columns.map(c => c[0]), rows: t.rows.map(row => t.columns.map(c => round(row[c[1]])))
+        })));
+    }
+
+    printProductionReport() {
+        if (!this.prodReport) return;
+        const { from, to } = this.prodReport;
+        this.showPrintPreview(`<div class="doc-header"><div class="doc-title">ISHLAB CHIQARISH HISOBOTI</div><div class="doc-meta">${esc(from)} - ${esc(to)}</div></div>
+            ${this.productionReportHtml('doc-table')}`, `Ishlab_chiqarish_${from}_${to}`, '@page { size: A4 landscape; margin: 10mm; }');
+    }
+
+    // Avval yozilgan sabablar taklif qilinadi: bir xil yozilsa, hisobotda bitta qator bo'lib yig'iladi
+    async loadDefectReasons() {
+        try {
+            const { defects } = await api.getProductionReport(this.monthOffset(-11), this.monthOffset(0));
+            const stage = this.openedUnit.currentStage;
+            const reasons = new Set(defects.filter(d => d.stage === stage).concat(defects).map(d => d.reason));
+            document.getElementById('defectReasons').innerHTML = [...reasons].slice(0, 30).map(r => `<option value="${esc(r)}"></option>`).join('');
+        } catch (err) {
+            console.warn('Brak sabablari yuklanmadi:', err.message);
+        }
     }
 
     // KAFOLAT

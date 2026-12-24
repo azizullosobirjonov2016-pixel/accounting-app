@@ -67,6 +67,7 @@
                 <button class="nav-btn" data-tab="payroll">👥 Ish haqi</button>
                 <button class="nav-btn" data-tab="production">Ishlab chiqarish</button>
                 <button class="nav-btn" data-tab="warranty">🛡️ Kafolat</button>
+                <button class="nav-btn" data-tab="prodreport">📊 Sex hisoboti</button>
                 <button class="nav-btn" data-tab="reports">Hisobotlar</button>
                 <button class="nav-btn" data-tab="taxreports">🧮 Soliq hisobotlari</button>
                 <button class="nav-btn" data-tab="documents">📄 Hujjatlar</button>
@@ -917,6 +918,20 @@
         </div>
 
         <!-- PRODUCTION TAB -->
+        <div class="tab-content" id="prodreport">
+            <h2>📊 Sex hisoboti</h2>
+            <form id="prodReportForm" class="filters">
+                <label for="prodReportFrom">Qaysi oydan:</label>
+                <input type="month" id="prodReportFrom" required>
+                <label for="prodReportTo">Qaysi oygacha:</label>
+                <input type="month" id="prodReportTo" required>
+                <button type="submit" class="btn btn-primary">Ko'rsatish</button>
+                <button type="button" class="btn btn-secondary" id="prodReportExcelBtn">📤 Excel</button>
+                <button type="button" class="btn btn-secondary" id="prodReportPrintBtn">🖨️ Chop etish</button>
+            </form>
+            <div id="prodReportContent"></div>
+        </div>
+
         <div class="tab-content" id="warranty">
             <h2>🛡️ Kafolat</h2>
             <div class="form-section" style="max-width: none;">
@@ -1073,7 +1088,8 @@
                             </div>
                             <div id="stageDefectGroup" style="display: none;">
                                 <label for="stageDefect">Brak sababi:</label>
-                                <input type="text" id="stageDefect">
+                                <input type="text" id="stageDefect" list="defectReasons" autocomplete="off">
+                                <datalist id="defectReasons"></datalist>
                             </div>
                             <div>
                                 <label for="stageNote">Izoh:</label>

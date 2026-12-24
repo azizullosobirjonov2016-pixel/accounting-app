@@ -257,6 +257,8 @@ Mahsulotdagi `barcode`: yuborilmasa yoki bo'sh bo'lsa, dastur ichki EAN-13 berad
 Kafolat: `GET /warranty`, `GET /warranty/unit/:serial` (kimga sotilgan, kafolat qachongacha), `POST /warranty {serial, date, phone, complaint}`,
 `POST /warranty/:id/close {result: free|paid|rejected, resolution, parts: [{productId, quantity}]}`, `DELETE /warranty/:id` (qismlar omborga qaytadi).
 
+`GET /production/report?from=YYYY-MM&to=YYYY-MM` - oylar, ishchilar, bosqichlar va brak sabablari (24 oygacha; sex ustasiga pul ko'rsatkichlarisiz).
+
 `GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).
 `GET /products` dagi `reserved` - buyurtmalarga band miqdor. U saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi.
 
