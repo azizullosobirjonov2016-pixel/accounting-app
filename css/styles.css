@@ -1088,6 +1088,16 @@ tbody tr:hover {
     flex: 1 1 260px;
 }
 
+.document-preview h4 {
+    margin: 1rem 0 0.4rem;
+    break-after: avoid;
+}
+
+.document-preview ul {
+    padding-left: 1.25rem;
+    list-style: disc;
+}
+
 .document-preview .doc-stamp-hint {
     margin-top: 1.5rem;
     color: #777;
@@ -1095,6 +1105,29 @@ tbody tr:hover {
 }
 
 @media print {
+    /* Oyna ichidagi hujjat bir necha betga bo'linishi uchun modal oddiy oqimga qaytadi, qolgani joy egallamaydi */
+    body:has(#qualityModal[style*="block"]) #mainApp > :not(#qualityModal) {
+        display: none !important;
+    }
+
+    #qualityModal,
+    #qualityModal .modal-content {
+        position: static;
+        overflow: visible;
+        max-width: none !important;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        animation: none;
+        background: none;
+        backdrop-filter: none;
+    }
+
+    .doc-table tr {
+        break-inside: avoid;
+    }
+
     body * {
         visibility: hidden;
     }
@@ -1111,6 +1144,11 @@ tbody tr:hover {
         width: 100%;
         border: none;
         padding: 0;
+    }
+
+    #qualityModal .document-preview {
+        position: static;
+        margin: 0;
     }
 }
 

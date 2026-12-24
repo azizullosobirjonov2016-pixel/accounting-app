@@ -484,6 +484,8 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('stageTests').addEventListener('input', () => this.checkTests());
+        document.getElementById('qualityPrintBtn').addEventListener('click', () => this.printQualityDocument());
         document.getElementById('purchaseExportBtn').addEventListener('click', () => this.exportPurchaseList());
         document.getElementById('orderForm').addEventListener('submit', (e) => this.handleAddOrder(e));
         document.getElementById('orderRows').addEventListener('input', () => this.updateOrderTotal());
@@ -526,14 +528,8 @@ class AccountingApp {
         document.getElementById('supplierSearch')?.addEventListener('input', () => this.displaySuppliers());
 
         // Modal close buttons
-        document.querySelectorAll('.close').forEach(closeBtn => {
-            closeBtn.addEventListener('click', () => {
-                document.getElementById('addProductModal').style.display = 'none';
-                document.getElementById('unitModal').style.display = 'none';
-                document.getElementById('saleModal').style.display = 'none';
-                document.getElementById('passwordModal').style.display = 'none';
-                document.getElementById('stockMovementModal').style.display = 'none';
-            });
+        document.querySelectorAll('.close:not(#confirmModalClose)').forEach(closeBtn => {
+            closeBtn.addEventListener('click', () => { closeBtn.closest('.modal').style.display = 'none'; });
         });
 
         // Close modals when clicking outside
@@ -554,10 +550,10 @@ class AccountingApp {
                 document.getElementById('confirmModalCancel').click();
                 return;
             }
-            ['addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal'].forEach(id => {
-                const modal = document.getElementById(id);
-                if (modal && modal.style.display === 'block') modal.style.display = 'none';
-            });
+            // Hujjat oynasi dona yoki savdo oynasi ustida ochiladi - avval u yopiladi
+            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal']
+                .map(id => document.getElementById(id)).find(modal => modal.style.display === 'block');
+            if (opened) opened.style.display = 'none';
         });
 
         // Transaction filters
@@ -878,7 +874,7 @@ class AccountingApp {
             <table class="transactions-table">
                 <thead><tr><th>Mahsulot</th><th>Miqdor</th><th>Narxi</th><th>Summa</th></tr></thead>
                 <tbody>${sale.lineItems.map(l => `<tr>
-                    <td>${esc(l.productName)}${l.serials ? `<br><small>${esc(l.serials.join(', '))}</small>` : ''}</td>
+                    <td>${esc(l.productName)}${(l.serials || []).map(n => `<br><small>${esc(n)}</small> ${this.qualityButtons(n)}`).join('')}</td>
                     <td>${esc(l.quantity)} ${esc(l.unit)}</td><td>${money(l.price)}</td><td>${money(l.quantity * l.price)}</td></tr>`).join('')}</tbody>
             </table>
             <p>QQS ${esc(sale.vatRate || 0)}%: ${money(sale.vatAmount || 0)}. Jami: <strong>${money(sale.total)}</strong>.
@@ -2119,6 +2115,7 @@ class AccountingApp {
         if (unit.status === 'in_progress') {
             const stage = this.stages[unit.currentStage - 1];
             form.reset();
+            this.autoDefect = '';
             document.getElementById('stageFormTitle').textContent = `${stage.stage}-bosqich: ${stage.name} (norma ${stage.normHours} soat)`;
             document.getElementById('stageEmployee').innerHTML =
                 `<option value="">${employees.length ? '-- Tanlang --' : 'Avval xodim qo\'shing'}</option>` +
@@ -2126,6 +2123,8 @@ class AccountingApp {
             this.toggleDefectField();
         }
 
+        this.renderTestFields(unit);
+        document.getElementById('unitDocuments').innerHTML = unit.log.some(l => l.result === 'pass' && l.tests.length) ? this.qualityButtons(unit.serial) : '';
         this.renderUnitCost(unit.cost);
 
         const results = { pass: '✅ Bajarildi', rework: '🔁 Brak', scrap: '❌ Yaroqsiz' };
@@ -2137,9 +2136,91 @@ class AccountingApp {
                     <td>${l.stage}. ${esc(this.stages[l.stage - 1].name)}</td>
                     <td>${esc(l.employeeName)}</td>
                     <td>${l.hours === null ? '' : l.hours}</td>
-                    <td>${results[l.result]}${l.defectReason ? `: ${esc(l.defectReason)}` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}</td>
+                    <td>${results[l.result]}${l.defectReason ? `: ${esc(l.defectReason)}` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}${l.tests.map(t => `<br><small>${t.passed ? '✅' : '❌'} ${esc(t.name)}: ${esc(documentManager.testValue(t))}</small>`).join('')}</td>
                 </tr>`).join('');
         document.getElementById('unitModal').style.display = 'block';
+    }
+
+    // SIFAT: sinov maydonlari (me'yorlar serverdan keladi, yakuniy tekshiruv ham serverda)
+    renderTestFields(unit) {
+        const stage = this.stages[unit.currentStage - 1];
+        this.stageTests = (unit.status === 'in_progress' && stage.tests) || [];
+        const field = (t) => {
+            const limit = t.equals !== undefined ? `aniq ${t.equals}` : (t.max !== undefined ? `≤ ${t.max}` : `≥ ${t.min}`);
+            const id = `test_${t.key}`;
+            const input = t.yes
+                ? `<select id="${id}"><option value="">-- Tanlang --</option><option value="true">Ha, tovush yo'q</option><option value="false">Tovush bor</option></select>`
+                : `<input type="number" id="${id}" min="0" step="any">`;
+            return `<div><label for="${id}">${esc(t.name)}<br><small>${esc(t.label)}${t.yes ? '' : `, ${esc(t.unit)} (${esc(limit)}${t.perTonUnit ? ` ${esc(t.perTonUnit)}` : ''}${t.optional ? ', ixtiyoriy' : ''})`} <span id="${id}_mark"></span></small></label>${input}</div>`;
+        };
+        document.getElementById('stageTests').innerHTML = this.stageTests.length
+            ? `<h4>Sinov natijalari</h4><div class="form-grid">${this.stageTests.map(field).join('')}</div>` : '';
+    }
+
+    readTests() {
+        return Object.fromEntries(this.stageTests.map(t => {
+            const { value } = document.getElementById(`test_${t.key}`);
+            return [t.key, t.yes && value ? value === 'true' : value];
+        }));
+    }
+
+    // Me'yordan chetdagi sinovlarni belgilaydi va natijani "Brak"ka o'tkazadi
+    checkTests() {
+        const values = this.readTests();
+        const failed = this.stageTests.filter(t => {
+            const mark = document.getElementById(`test_${t.key}_mark`);
+            mark.textContent = '';
+            if (values[t.key] === '') return false;
+            let value = values[t.key];
+            if (!t.yes) {
+                value = parseFloat(value);
+                if (t.perTon) {
+                    const mass = parseFloat(values[t.perTon]);
+                    if (!(mass > 0)) return false;
+                    value = value * 1000 / mass;
+                }
+            }
+            const passed = t.yes ? value : !((t.max !== undefined && value > t.max + 1e-9) || (t.min !== undefined && value < t.min)
+                || (t.equals !== undefined && value !== t.equals));
+            mark.textContent = `${passed ? '✅' : '❌'}${t.perTon ? ` ${Math.round(value * 100) / 100} ${t.perTonUnit}` : ''}`;
+            return !passed;
+        });
+        const result = document.getElementById('stageResult');
+        const defect = document.getElementById('stageDefect');
+        const auto = failed.length ? `Sinovdan o'tmadi: ${failed.map(t => `${t.name} (${t.label.toLowerCase()})`).join('; ')}` : '';
+        const untouched = defect.value === '' || defect.value === this.autoDefect;
+        if (failed.length && result.value === 'pass') result.value = 'rework';
+        // Xato yozilgan qiymat tuzatilsa, avtomatik qo'yilgan "Brak" ham qaytariladi
+        if (!failed.length && this.autoDefect && untouched && result.value === 'rework') result.value = 'pass';
+        if (untouched) defect.value = auto;
+        this.autoDefect = auto;
+        this.toggleDefectField();
+    }
+
+    qualityButtons(serial) {
+        const button = (type, label) => `<button type="button" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.openQualityDocument('${type}', '${esc(serial)}')">${label}</button>`;
+        return `${button('test-report', '📋 Bayonnoma')} ${button('passport', '📘 Pasport')}`;
+    }
+
+    async openQualityDocument(type, serial) {
+        try {
+            const [unit, companyInfo] = await Promise.all([api.getQuality(serial), api.getCompanyInfo()]);
+            document.getElementById('qualityPreview').innerHTML =
+                documentManager.build(type, { unit, company: this.companyInfoToDocCompany(companyInfo) });
+        } catch (err) {
+            await this.alertDialog(err.message, 'Hujjat ochilmadi');
+            return;
+        }
+        this.qualityFileName = `${type === 'passport' ? 'Pasport' : 'Bayonnoma'}_${serial}`;
+        document.getElementById('qualityModal').style.display = 'block';
+    }
+
+    // Brauzer PDF fayl nomini sahifa sarlavhasidan oladi
+    printQualityDocument() {
+        const title = document.title;
+        document.title = this.qualityFileName;
+        window.print();
+        document.title = title;
     }
 
     toggleDefectField() {
@@ -2161,10 +2242,11 @@ class AccountingApp {
                 employeeId: document.getElementById('stageEmployee').value,
                 hours: document.getElementById('stageHours').value,
                 defectReason: document.getElementById('stageDefect').value,
-                note: document.getElementById('stageNote').value.trim()
+                note: document.getElementById('stageNote').value.trim(),
+                ...(this.stageTests.length && { tests: this.readTests() })
             }));
         } catch (err) {
-            this.showMessage('Bosqichni saqlashda xato: ' + err.message, 'error');
+            await this.alertDialog(err.message, 'Bosqich saqlanmadi');
             return;
         }
 
@@ -3378,6 +3460,8 @@ class AccountingApp {
         document.getElementById('electricityPrice').value = settings.electricityPrice ?? 0;
         document.getElementById('monthlyHours').value = settings.monthlyHours ?? 160;
         document.getElementById('unitOverhead').value = settings.unitOverhead ?? 0;
+        document.getElementById('warrantyMonths').value = settings.warrantyMonths;
+        document.getElementById('passportSpecs').value = settings.passportSpecs;
         document.getElementById('autoCalculateTax').checked = settings.autoCalculateTax;
         document.getElementById('notifications').checked = settings.notifications;
         document.getElementById('showCurrencySymbol').checked = settings.showCurrencySymbol !== false;
@@ -3413,6 +3497,8 @@ class AccountingApp {
             electricityPrice: parseFloat(document.getElementById('electricityPrice').value) || 0,
             monthlyHours: parseFloat(document.getElementById('monthlyHours').value) || 160,
             unitOverhead: parseFloat(document.getElementById('unitOverhead').value) || 0,
+            warrantyMonths: parseInt(document.getElementById('warrantyMonths').value, 10) || 12,
+            passportSpecs: document.getElementById('passportSpecs').value.trim(),
             autoCalculateTax: document.getElementById('autoCalculateTax').checked,
             notifications: document.getElementById('notifications').checked,
             defaultCurrency: document.getElementById('defaultCurrency')?.value || 'UZS',

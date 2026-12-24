@@ -93,6 +93,14 @@
             </div>
         </div>
 
+        <div id="qualityModal" class="modal" style="z-index: 1050;">
+            <div class="modal-content" style="max-width: 860px;">
+                <span class="close" id="qualityModalClose">&times;</span>
+                <button type="button" class="btn btn-primary" id="qualityPrintBtn">🖨️ Chop etish / PDF</button>
+                <div class="document-preview" id="qualityPreview"></div>
+            </div>
+        </div>
+
         <div id="passwordModal" class="modal">
             <div class="modal-content" style="max-width: 420px;">
                 <span class="close">&times;</span>
@@ -970,8 +978,10 @@
                                 <input type="text" id="stageNote" placeholder="O'lchov, bayonnoma №">
                             </div>
                         </div>
+                        <div id="stageTests"></div>
                         <button type="submit" class="btn btn-primary" id="stageSubmitBtn">Saqlash</button>
                     </form>
+                    <div id="unitDocuments"></div>
                     <div id="unitCostSection" style="display: none;">
                         <h4 style="margin-top: 1.5rem;">Tannarx, so'm</h4>
                         <table class="transactions-table">
@@ -1430,6 +1440,14 @@
                         <div>
                             <label for="unitOverhead">Bir donaga umumiy xarajat ulushi (ijara va h.k., so'm):</label>
                             <input type="number" id="unitOverhead" value="0" min="0" step="any">
+                        </div>
+                        <div>
+                            <label for="warrantyMonths">Kafolat muddati (oy):</label>
+                            <input type="number" id="warrantyMonths" value="12" min="1" step="1">
+                        </div>
+                        <div style="grid-column: 1 / -1;">
+                            <label for="passportSpecs">Pasportdagi texnik ko'rsatkichlar (har qatorda "Nomi: qiymati"):</label>
+                            <textarea id="passportSpecs" rows="11" style="width: 100%;"></textarea>
                         </div>
                     </div>
                     <p class="excel-hint">QQS + Foyda solig'i umumbelgilangan rejimda qo'llanadi. Aylanma solig'i — soddalashtirilgan rejimdagi kichik korxonalar uchun (QQS va Foyda solig'i o'rniga). Ishlab chiqarish ustama foizi — "📨 Elektron hujjatlar almashinuvi" importida omborda topilmagan, lekin kalkulyatsiyasi (retsepti) mavjud mahsulot avtomatik ishlab chiqarilganda, xom ashyo tannarxiga qo'shiladigan mehnat/ishlov xarajati ustamasi.</p>

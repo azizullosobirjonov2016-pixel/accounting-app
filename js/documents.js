@@ -285,6 +285,95 @@ class DocumentManager {
         `;
     }
 
+    testValue(t) {
+        if (typeof t.value === 'boolean') return t.value ? "Yo'q" : 'Bor';
+        return `${t.value} ${t.unit}${t.measured ? ` (hisoblagich: ${t.measured})` : ''}`;
+    }
+
+    testsTable(tests) {
+        const rows = tests.map((t, i) => `
+            <tr>
+                <td>${i + 1}</td>
+                <td>${this.esc(t.name)}</td>
+                <td>${this.esc(t.key === 'noNoise' ? 'Begona tovush' : t.label)}</td>
+                <td>${this.esc(t.criterion)}</td>
+                <td>${this.esc(this.testValue(t))}</td>
+                <td>${t.passed ? "O'tdi" : "O'tmadi"}</td>
+            </tr>`).join('');
+        return `
+            <table class="doc-table">
+                <thead><tr><th>#</th><th>Sinov</th><th>Ko'rsatkich</th><th>Me'yor</th><th>Natija</th><th>Xulosa</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>`;
+    }
+
+    makerLine(company) {
+        return `${this.esc(company.legalForm)} «${this.esc(company.name) || '____________________'}», ${this.esc(company.address) || '____________________'}, tel: ${this.esc(company.phone) || '____________'}`;
+    }
+
+    buildTestReport({ company, unit }) {
+        const hasHay = unit.tests.some(t => t.key === 'hayMass');
+        return `
+            <div class="doc-header">
+                <div class="doc-title">SINOV BAYONNOMASI № ${this.esc(unit.serial)}</div>
+                <div class="doc-meta">Sana: ${this.formatDate(unit.completedAt)}</div>
+            </div>
+            <p><strong>Ishlab chiqaruvchi:</strong> ${this.makerLine(company)}</p>
+            <p><strong>Mahsulot:</strong> ${this.esc(unit.productName)}. <strong>Seriya raqami:</strong> ${this.esc(unit.serial)}</p>
+            ${this.testsTable(unit.tests)}
+            ${hasHay ? '' : '<p>Xashak sinovi bu donada o\'tkazilmagan (seriyada majburiy emas).</p>'}
+            ${unit.note ? `<p><strong>Izoh:</strong> ${this.esc(unit.note)}</p>` : ''}
+            <p><strong>Xulosa:</strong> mahsulot qabul sinovlaridan o'tdi va foydalanishga yaroqli.</p>
+            <div class="doc-signatures">
+                <div class="doc-sign-col"><p>Sinovni o'tkazdi: ${this.esc(unit.tester)}</p><p>imzo: _______________</p></div>
+                <div class="doc-sign-col"><p>Direktor: ${this.esc(company.director) || '____________________'}</p><p>imzo: _______________</p></div>
+            </div>
+            <p class="doc-stamp-hint">M.O'. (muhr o'rni)</p>`;
+    }
+
+    buildPassport({ company, unit }) {
+        const specs = String(unit.specs || '').split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+            const i = line.indexOf(':');
+            return i < 0 ? [line, ''] : [line.slice(0, i), line.slice(i + 1).trim()];
+        });
+        return `
+            <div class="doc-header">
+                <div class="doc-title">PASPORT</div>
+                <div class="doc-meta">${this.esc(unit.productName)}, seriya raqami ${this.esc(unit.serial)}</div>
+            </div>
+            <p><strong>Ishlab chiqaruvchi:</strong> ${this.makerLine(company)}</p>
+            <p><strong>Ishlab chiqarilgan sana:</strong> ${this.formatDate(unit.completedAt)}</p>
+
+            <h4>1. Texnik ko'rsatkichlar</h4>
+            <table class="doc-table">
+                <tbody>${specs.map(([name, value]) => `<tr><td>${this.esc(name)}</td><td>${this.esc(value)}</td></tr>`).join('')}</tbody>
+            </table>
+
+            <h4>2. Komplekt</h4>
+            <p>Drobilka; elak, 4 ta; zaxira bolg'acha, 1 komplekt; pasport va foydalanish qo'llanmasi; sinov bayonnomasi; kafolat taloni.</p>
+
+            <h4>3. Xavfsizlik</h4>
+            <ul>
+                <li>Korpus yerga ulanmaguncha ishga tushirilmaydi.</li>
+                <li>Rotor to'liq to'xtamaguncha qopqoq ochilmaydi.</li>
+                <li>Xashak faqat surgich taxtacha bilan uzatiladi, qo'l bilan itarilmaydi.</li>
+                <li>Bolg'achalar faqat to'liq komplekt bo'lib almashtiriladi.</li>
+                <li>Ish vaqtida quloqchin taqiladi. Chiqish og'zi chang ushlagichga ulanadi, don changi portlashi mumkin.</li>
+            </ul>
+
+            <h4>4. Qabul sinovlari (${this.formatDate(unit.completedAt)})</h4>
+            ${this.testsTable(unit.tests)}
+
+            <h4>5. Kafolat</h4>
+            <p>Kafolat muddati: ${this.esc(unit.warrantyMonths)} oy, sotilgan kundan. Bolg'acha va elakka tatbiq etilmaydi.</p>
+            <p>Sotilgan sana: ____________ &nbsp; Xaridor: ______________________________</p>
+            <div class="doc-signatures">
+                <div class="doc-sign-col"><p>Sinovni o'tkazdi: ${this.esc(unit.tester)}</p><p>imzo: _______________</p></div>
+                <div class="doc-sign-col"><p>Direktor: ${this.esc(company.director) || '____________________'}</p><p>imzo: _______________</p></div>
+            </div>
+            <p class="doc-stamp-hint">M.O'. (muhr o'rni)</p>`;
+    }
+
     buildReconciliationAct(data) {
         const { company, reconParty: party, reconPartyType: partyType, date, number, fromDate, toDate, openingBalance, rows, closingBalance } = data;
         const partyRoleLabel = partyType === 'supplier' ? 'Yetkazib beruvchi' : 'Mijoz';
@@ -501,6 +590,8 @@ class DocumentManager {
             case 'cash-out': return this.buildCashOrder(data, 'out');
             case 'power-of-attorney': return this.buildPowerOfAttorney(data);
             case 'reconciliation-act': return this.buildReconciliationAct(data);
+            case 'test-report': return this.buildTestReport(data);
+            case 'passport': return this.buildPassport(data);
             default: return '';
         }
     }

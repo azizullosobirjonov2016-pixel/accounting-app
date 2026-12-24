@@ -253,6 +253,14 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Omborchi va sex ustasi band materialni boshqa ishga sarflay olmaydi; rahbar va menejer oladi; buxgalterga cheklov yo'q (faktura importi to'xtamasin)
 - Bir mahsulotga bir necha retsept bo'lsa, oxirgisi olinadi. Tayyor drobilka band bo'lsa ham boshqa mijozga sotish mumkin, keyingi buyurtma qayta hisoblanadi
 
+## 📌 2026-12-24: sifat
+
+- 8-bosqichda topshiriqdagi sinovlar kiritiladi, me'yorni server tekshiradi (`QUALITY_TESTS`); o'tmagan dona yopilmaydi va omborga tushmaydi. Xashak sinovi ixtiyoriy
+- Sinov bayonnomasi va pasport: donaning oynasidan va Savdo oynasidan chop etiladi yoki PDF saqlanadi
+- Pasportdagi texnik ko'rsatkichlar va kafolat muddati Sozlamalarda. Boshlang'ich qiymatlar dastlabki hisob, tajriba nusxadan keyin tekshirilsin
+- Ko'rsatkichlar hozircha bitta model uchun. Sinov natijasisiz yopilgan eski donalarga hujjat chiqmaydi
+- Hali yo'q: kafolat (murojaatlar, kafolat taloni), pasportga sotilgan sana va xaridorni avtomatik yozish
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.

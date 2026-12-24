@@ -127,6 +127,8 @@ class APIClient {
     addInvoice(invoice) { return this.request('POST', '/invoices', invoice); }
     deleteInvoice(id) { return this.request('DELETE', `/invoices/${id}`); }
 
+    getQuality(idOrSerial) { return this.request('GET', `/quality/${encodeURIComponent(idOrSerial)}`); }
+
     // ==================== SAVDO (buyurtma, sotuv, to'lov, yetkazish) ====================
 
     getSales() { return this.request('GET', '/sales'); }

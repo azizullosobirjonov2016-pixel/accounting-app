@@ -249,6 +249,9 @@ Buyurtma -> sotuv (faktura) -> to'lov -> yetkazish. Hammasi `/api/sales` da:
 - `PUT /sales/:id/delivery` `{ date, address, receiver }`
 - `DELETE /sales/:id` - buyurtmani bekor qilish; sotuv `DELETE /invoices/:id`, to'lov `DELETE /transactions/:id` bilan
 
+8-bosqich `POST /production/units/:id/stage` da `tests` obyektini talab qiladi (maydonlar va me'yorlar: `GET /production/stages`, 8-bosqichdagi `tests`).
+Me'yordan o'tmasa yoki natija yetishmasa, `pass` 400 qaytaradi. `GET /quality/:id` (id yoki seriya raqami) - bayonnoma va pasport ma'lumoti.
+
 `GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).
 `GET /products` dagi `reserved` - buyurtmalarga band miqdor. U saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi.
 

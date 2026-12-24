@@ -440,6 +440,8 @@ const initializeDatabase = () => {
         // Tannarx yozuv paytidagi stavkada saqlanadi - keyin oylik yoki tarif o'zgarsa ham o'zgarmaydi
         addColumnIfNotExists('production_stage_log', 'laborCost', 'laborCost REAL');
         addColumnIfNotExists('production_stage_log', 'energyCost', 'energyCost REAL');
+        // Sinov natijalari o'sha paytdagi me'yori bilan saqlanadi - keyin me'yor o'zgarsa ham eski bayonnoma o'zgarmaydi
+        addColumnIfNotExists('production_stage_log', 'tests', 'tests TEXT');
         addColumnIfNotExists('production_units', 'overheadShare', 'overheadShare REAL');
 
         console.log('Database schema initialized');
@@ -495,7 +497,22 @@ const DEFAULT_SETTINGS = {
     serialPrefix: 'DR',
     electricityPrice: '0',
     monthlyHours: '160',
-    unitOverhead: '0'
+    unitOverhead: '0',
+    warrantyMonths: '12',
+    // Pasportdagi texnik ko'rsatkichlar, har qatorda "Nomi: qiymati". Boshlang'ich qiymatlar texnik topshiriqdan.
+    passportSpecs: [
+        'Vazifasi: don va quruq xashak maydalash',
+        'Unumdorlik (don, 5 mm elak): 500 kg/soat',
+        'Unumdorlik (xashak, 20 mm elak): 150 kg/soat',
+        'Dvigatel: 7,5 kVt, 380 V, 50 Hz, 2900 ayl/min, IP54',
+        'Nominal tok: taxminan 15 A',
+        'Rotor diametri: 500 mm',
+        "Bolg'achalar soni: 24",
+        'Elak teshiklari: 3, 5, 8 mm (don); 20 mm (xashak)',
+        "Shovqin (operator joyida): ko'pi bilan 90 dBA",
+        "Massasi: ko'pi bilan 170 kg",
+        'Xizmat muddati: 7 yil'
+    ].join('\n')
 };
 
 const COMPANY_INFO_KEYS = ['companyName', 'companyLegalForm', 'companyStir', 'companyOked', 'companyAddress',
@@ -595,6 +612,7 @@ const ACCESS_RULES = [
     // Bosqichsiz ishlab chiqarish sinovni chetlab o'tadi - ustaga berilmaydi; buxgalterga faktura importi uchun kerak
     ['POST', /^\/production\/orders$/, [B, M]],
     ['GET', /^\/production\/summary$/, [B, M]],
+    ['GET', /^\/quality\/[^/]+$/, [F, S, B, M]],
 
     ['GET', /^\/employees$/, [F, B, M]],
     ['POST', /^\/employees$/, [B, M]],
@@ -1736,6 +1754,68 @@ const PRODUCTION_STAGES = [
     { stage: 7, name: "Yig'ish va elektr", normHours: 4, powerKw: 0 },
     { stage: 8, name: 'Sinov va qadoqlash', normHours: 1, powerKw: 7.5 }
 ];
+
+// Qabul sinovlari (texnik topshiriq, "Sinov va qabul"). min/max - me'yor, equals - aniq qiymat, yes - "ha" bo'lishi shart.
+// perTon - o'lchangan qiymat shu maydondagi massaga (kg) bo'linib, 1 tonnaga keltiriladi. optional guruh to'liq yoki umuman kiritilmaydi.
+const QUALITY_TESTS = [
+    { key: 'bearingTemp', name: 'Yuklamasiz ishlash, 30 daqiqa', label: 'Podshipnik harorati', unit: '°C', max: 80 },
+    { key: 'noNoise', name: 'Yuklamasiz ishlash, 30 daqiqa', label: "Begona tovush yo'q", yes: true },
+    { key: 'vibration', name: 'Tebranish (podshipnik uzelida)', label: 'Tebranish', unit: 'mm/s', max: 4.5 },
+    { key: 'grainMass', name: "Unumdorlik (bug'doy, 5 mm elak)", label: 'Maydalangan don', unit: 'kg', min: 85 },
+    { key: 'grainMinutes', name: "Unumdorlik (bug'doy, 5 mm elak)", label: 'Ketgan vaqt', unit: 'daqiqa', max: 10 },
+    { key: 'grainEnergy', name: 'Elektr sarfi (don sinovida)', label: "Hisoblagich ko'rsatgan sarf", unit: 'kVt·soat', max: 17, perTon: 'grainMass', perTonUnit: 'kVt·soat/t' },
+    { key: 'interlockStops', name: 'Qopqoq blokirovkasi', label: "5 martadan o'chdi", unit: 'marta', equals: 5 },
+    { key: 'emergencyStops', name: 'Avariya tugmasi', label: "5 martadan o'chdi", unit: 'marta', equals: 5 },
+    { key: 'groundResistance', name: 'Yerga ulash', label: 'Qarshilik', unit: 'Om', max: 0.1 },
+    { key: 'hayMass', name: 'Unumdorlik (quruq xashak, 20 mm elak)', label: 'Maydalangan xashak', unit: 'kg', min: 25, optional: 'hay' },
+    { key: 'hayMinutes', name: 'Unumdorlik (quruq xashak, 20 mm elak)', label: 'Ketgan vaqt', unit: 'daqiqa', max: 10, optional: 'hay' }
+];
+PRODUCTION_STAGES[PRODUCTION_STAGES.length - 1].tests = QUALITY_TESTS;
+
+const isBlank = (v) => v === undefined || v === null || v === '';
+const criterionText = (t) => {
+    if (t.yes) return "yo'q bo'lishi shart";
+    const unit = t.perTonUnit || t.unit;
+    if (t.equals !== undefined) return `${t.equals} dan ${t.equals} tasi`;
+    return t.max !== undefined ? `${t.max} ${unit} dan oshmaydi` : `kamida ${t.min} ${unit}`;
+};
+
+// { results, missing } yoki { error }. Kiritilmagan sinov results'ga tushmaydi.
+const evaluateTests = (input) => {
+    const values = input && typeof input === 'object' ? input : {};
+    const started = new Set(QUALITY_TESTS.filter(t => t.optional && !isBlank(values[t.key])).map(t => t.optional));
+    const results = [];
+    const missing = [];
+    for (const t of QUALITY_TESTS) {
+        const raw = values[t.key];
+        const title = `${t.name}: ${t.label}`;
+        if (isBlank(raw)) {
+            if (!t.optional || started.has(t.optional)) missing.push(title);
+            continue;
+        }
+        const result = { key: t.key, name: t.name, label: t.label, unit: t.unit || '', criterion: criterionText(t) };
+        if (t.yes) {
+            if (typeof raw !== 'boolean') return { error: `${title}: ha yoki yo'q bo'lsin` };
+            results.push({ ...result, value: raw, passed: raw });
+            continue;
+        }
+        const measured = Number(raw);
+        if (!Number.isFinite(measured) || measured < 0) return { error: `${title}: musbat son kiriting` };
+        let value = measured;
+        if (t.perTon) {
+            const mass = Number(values[t.perTon]);
+            if (!(mass > 0)) continue; // massasiz 1 tonnaga hisoblab bo'lmaydi, massa missing'da turibdi
+            value = measured * 1000 / mass;
+            Object.assign(result, { measured: `${measured} ${t.unit}`, unit: t.perTonUnit });
+        }
+        const passed = (t.max === undefined || value <= t.max + 1e-9) && (t.min === undefined || value >= t.min)
+            && (t.equals === undefined || value === t.equals);
+        results.push({ ...result, value: Math.round(value * 1000) / 1000, passed });
+    }
+    return { results, missing };
+};
+const failedText = (results) => results.filter(r => !r.passed)
+    .map(r => `${r.name}, ${r.label.toLowerCase()}: ${typeof r.value === 'boolean' ? 'yo\'q' : `${r.value} ${r.unit}`} (me'yor: ${r.criterion})`).join('; ');
 const POWER_LOAD_FACTOR = 0.6;
 
 // Bir ishchi-soat narxi: oylik / oylik soat + ish beruvchi to'laydigan ijtimoiy soliq
@@ -1839,12 +1919,31 @@ app.get('/api/production/units/:id', authenticate, async (req, res) => {
     try {
         const unit = await dbGet('SELECT * FROM production_units WHERE id = ? OR serial = ?', [req.params.id, req.params.id]);
         if (!unit) return res.status(404).json({ error: 'Unit not found' });
-        const log = await dbAll('SELECT * FROM production_stage_log WHERE unitId = ? ORDER BY createdAt, rowid', [unit.id]);
+        const log = (await dbAll('SELECT * FROM production_stage_log WHERE unitId = ? ORDER BY createdAt, rowid', [unit.id]))
+            .map(l => ({ ...l, tests: JSON.parse(l.tests || '[]') }));
         if (!canSeeCost(req.user)) {
             return res.json({ ...formatUnit(unit), log: log.map(({ laborCost, energyCost, ...entry }) => entry) });
         }
         const settings = await getSettingsObject();
         res.json({ ...formatUnit(unit), log, cost: { actual: actualCost(unit, log, settings), planned: await plannedCost(unit, settings) } });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Bayonnoma va pasport uchun. Tannarx yo'q - sotuvchi ham mijozga topshirish uchun ochadi.
+app.get('/api/quality/:id', authenticate, async (req, res) => {
+    try {
+        const unit = await dbGet('SELECT * FROM production_units WHERE (id = ? OR serial = ?) AND cancelledAt IS NULL', [req.params.id, req.params.id]);
+        if (!unit) return res.status(404).json({ error: 'Dona topilmadi' });
+        const last = await dbGet("SELECT * FROM production_stage_log WHERE unitId = ? AND stage = ? AND result = 'pass'", [unit.id, PRODUCTION_STAGES.length]);
+        if (unit.status !== 'done' || !last) return res.status(400).json({ error: `${unit.serial} hali sinovdan o'tmagan` });
+        if (!last.tests) return res.status(400).json({ error: `${unit.serial} sinov natijalari kiritilmasdan yopilgan (sifat bo'limi qo'shilishidan oldin)` });
+        const product = await dbGet('SELECT name FROM products WHERE id = ?', [unit.productId]);
+        const settings = await getSettingsObject();
+        res.json({
+            serial: unit.serial, productName: product ? product.name : '', completedAt: unit.completedAt,
+            tester: last.employeeName, note: last.note || '', tests: JSON.parse(last.tests),
+            specs: settings.passportSpecs, warrantyMonths: settings.warrantyMonths
+        });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -1928,6 +2027,17 @@ app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
         const unit = await dbGet('SELECT * FROM production_units WHERE id = ? AND cancelledAt IS NULL', [req.params.id]);
         if (!unit) return res.status(404).json({ error: 'Unit not found' });
         const isLast = unit.currentStage === PRODUCTION_STAGES.length;
+        // Sinovdan o'tmagan dona yopilmaydi. Brak yoki yaroqsizda o'lchangan natijalar tarix uchun yoziladi.
+        let tests = [];
+        if (isLast && stage === unit.currentStage) {
+            const evaluated = evaluateTests(req.body.tests);
+            if (evaluated.error) return res.status(400).json({ error: evaluated.error });
+            tests = evaluated.results;
+            if (result === 'pass') {
+                if (evaluated.missing.length) return res.status(400).json({ error: `Sinov natijasi kiritilmagan: ${evaluated.missing.join('; ')}` });
+                if (tests.some(t => !t.passed)) return res.status(400).json({ error: `Sinovdan o'tmadi, dona yopilmaydi. ${failedText(tests)}` });
+            }
+        }
         const product = await dbGet('SELECT id FROM products WHERE id = ? AND cancelledAt IS NULL', [unit.productId]);
         if (result === 'pass' && isLast && !product) return res.status(400).json({ error: 'Tayyor mahsulot kartochkasi bekor qilingan' });
 
@@ -1950,10 +2060,11 @@ app.post('/api/production/units/:id/stage', authenticate, async (req, res) => {
 
         const logEntry = { id: randomUUID(), unitId: unit.id, stage, result, employeeId: employee.id, employeeName: employee.name,
             hours, defectReason: result === 'pass' ? '' : defectReason.trim(), note: note || '', recordedBy: req.user.username || '', createdAt,
-            laborCost: hours * hourlyRate(employee.salary, settings), energyCost: energyCostOf(stage, hours, settings) };
+            laborCost: hours * hourlyRate(employee.salary, settings), energyCost: energyCostOf(stage, hours, settings),
+            tests: tests.length ? JSON.stringify(tests) : null };
         await dbRun(
-            `INSERT INTO production_stage_log (id, unitId, stage, result, employeeId, employeeName, hours, defectReason, note, recordedBy, createdAt, laborCost, energyCost)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, Object.values(logEntry));
+            `INSERT INTO production_stage_log (id, unitId, stage, result, employeeId, employeeName, hours, defectReason, note, recordedBy, createdAt, laborCost, energyCost, tests)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, Object.values(logEntry));
         if (!canSeeCost(req.user)) { delete logEntry.laborCost; delete logEntry.energyCost; }
 
         if (finished) {
