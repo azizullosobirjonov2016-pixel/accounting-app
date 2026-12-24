@@ -56,9 +56,22 @@ class DocumentManager {
     }
 
     esc(str) {
-        const div = document.createElement('div');
-        div.textContent = str === null || str === undefined ? '' : String(str);
-        return div.innerHTML;
+        const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+        return (str === null || str === undefined ? '' : String(str)).replace(/[&<>"']/g, c => entities[c]);
+    }
+
+    // Serverdan kelgan tayyor hujjat HTML'i uchun: faqat matn va jadval teglari qoladi,
+    // skript, hodisa (onclick...) va havolalar olib tashlanadi. DOMParser hujjatida kod ishlamaydi.
+    sanitize(html) {
+        const allowedTags = new Set(['DIV', 'P', 'SPAN', 'STRONG', 'B', 'I', 'EM', 'U', 'SMALL', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+            'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD', 'COLGROUP', 'COL', 'CAPTION']);
+        const allowedAttributes = new Set(['class', 'style', 'colspan', 'rowspan']);
+        const body = new DOMParser().parseFromString(String(html || ''), 'text/html').body;
+        body.querySelectorAll('*').forEach(el => {
+            if (!allowedTags.has(el.tagName)) { el.remove(); return; }
+            [...el.attributes].forEach(a => { if (!allowedAttributes.has(a.name)) el.removeAttribute(a.name); });
+        });
+        return body.innerHTML;
     }
 
     fmt(amount) {

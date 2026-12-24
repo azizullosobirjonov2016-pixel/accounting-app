@@ -259,6 +259,26 @@ Response: `{ token, user: { id, username, name, role } }`
 
 ---
 
+## 🔒 Internetga chiqarishdan oldin
+
+1. **Birinchi administratorni darhol yarating.** Bo'sh bazada birinchi ro'yxatdan o'tgan odam admin bo'ladi - buni server internetga ochilishidan oldin qiling.
+2. **HTTPS.** Node serverni to'g'ridan-to'g'ri ochmang, oldiga proksi qo'ying. Caddy sertifikatni o'zi oladi, `Caddyfile`:
+   ```
+   buxgalteriya.example.uz {
+       reverse_proxy localhost:5000
+   }
+   ```
+   `.env` ga `TRUST_PROXY=1` yozing, 5000-portni tashqaridan yoping.
+3. **Kalit.** `JWT_SECRET` bo'sh bo'lsa, server uni yaratib `.jwt-secret` faylida saqlaydi. Bu fayl va `.env` hech kimga berilmaydi. Diski vaqtinchalik xostingda (Heroku va h.k.) kalitni o'zingiz bering, SQLite bazasi esa u yerda saqlanib qolmaydi.
+
+### Kunlik zaxira
+
+Server har kuni `backups/accounting-YYYY-MM-DD.db` nusxasini oladi, oxirgi 30 tasini saqlaydi (`BACKUP_DIR` bilan boshqa diskka yo'naltirish mumkin). Nusxalar shu kompyuterda turadi, haftada bir marta boshqa joyga ham ko'chiring.
+
+Tiklash: serverni to'xtating, `accounting.db` ni boshqa nomga o'zgartiring, kerakli nusxani `accounting.db` nomi bilan o'rniga ko'chiring, serverni ishga tushiring.
+
+---
+
 ## 📦 Deploying to Production
 
 ### Using Docker
@@ -287,7 +307,7 @@ docker run -p 5000:5000 accounting-app
 3. Create app: `heroku create your-app-name`
 4. Set environment variable:
    ```bash
-   heroku config:set JWT_SECRET=your-production-secret
+   heroku config:set JWT_SECRET=$(openssl rand -hex 48)
    ```
 5. Deploy:
    ```bash

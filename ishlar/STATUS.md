@@ -11,7 +11,7 @@
 | TASK-5 | Password Encryption | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-6 | Error Handling | 🟡 Chala | 🟡 MEDIUM | 70% |
 | TASK-7 | RBAC | ✅ Tugallandi | 🟡 MEDIUM | 90% |
-| TASK-8 | .env Config | 🟡 Chala | 🟡 MEDIUM | 50% |
+| TASK-8 | .env Config | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-9 | Settings UI | ✅ Tugallandi | 🟡 MEDIUM | 90% |
 | TASK-10 | Unit Tests | 🔴 Boshlanmagan | 🟢 LOW | 0% |
 | TASK-11 | Reporting | 🔴 Boshlanmagan | 🟢 LOW | 0% |
@@ -222,6 +222,14 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - `GET /api/production/summary?month=YYYY-MM`: chiqarish, brak foizi, o'rtacha tannarx
 - Sozlamalar: `electricityPrice`, `monthlyHours`, `unitOverhead`
 - Bu boshqaruv hisobi: ombor narxi va provodkalarga qo'shilmaydi (ish haqi "Ish haqi" bo'limidan alohida xarajat bo'ladi)
+
+## 🔒 2026-12-24: xavfsizlik
+
+- Server faqat `index.html`, `css/`, `js/` ni beradi (avval `accounting.db` ham yuklab olinardi)
+- JWT kaliti: `.env` da bo'lmasa tasodifiy yaratiladi (`.jwt-secret`); rol har so'rovda bazadan tekshiriladi
+- Login: 15 daqiqada 10 ta xato urinish; parol kamida 8 belgi
+- Foydalanuvchi matni `esc()` orqali, saqlangan hujjat HTML'i `sanitize()` orqali chiqadi; CSP va boshqa sarlavhalar; CORS sukut bo'yicha yopiq
+- Kunlik zaxira `backups/` da, 30 nusxa. HTTPS (Caddy) va tiklash: `SERVER_README.md`
 
 ## 📞 Support
 

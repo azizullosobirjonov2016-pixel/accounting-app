@@ -1,4 +1,7 @@
 // Main Application Logic
+// innerHTML'ga qo'yiladigan har qanday foydalanuvchi matni shu orqali o'tadi
+const esc = (value) => documentManager.esc(value);
+
 class AccountingApp {
     constructor() {
         this.currentTab = 'dashboard';
@@ -212,7 +215,7 @@ class AccountingApp {
             list.forEach(c => {
                 const item = document.createElement('div');
                 item.className = 'list-item';
-                item.innerHTML = `<strong>${c.code}</strong> — ${c.name} <span style="margin-left:8px;color:#666">${c.symbol || ''}</span>`;
+                item.innerHTML = `<strong>${esc(c.code)}</strong> — ${esc(c.name)} <span style="margin-left:8px;color:#666">${esc(c.symbol || '')}</span>`;
                 container.appendChild(item);
             });
         }
@@ -230,7 +233,7 @@ class AccountingApp {
                 const tbody = document.createElement('tbody');
                 rates.forEach(r => {
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td>${r.from_currency || r.from}</td><td>${r.to_currency || r.to}</td><td>${r.rate}</td><td>${r.date}</td>`;
+                    tr.innerHTML = `<td>${esc(r.from_currency || r.from)}</td><td>${esc(r.to_currency || r.to)}</td><td>${esc(r.rate)}</td><td>${esc(r.date)}</td>`;
                     tbody.appendChild(tr);
                 });
                 table.appendChild(tbody);
@@ -364,7 +367,7 @@ class AccountingApp {
             const userDisplay = document.getElementById('userDisplay');
             const logoutBtn = document.getElementById('logoutBtn');
             if (userDisplay) {
-                userDisplay.innerHTML = `👤 ${this.currentUser.name} (${this.currentUser.role})`;
+                userDisplay.innerHTML = `👤 ${esc(this.currentUser.name)} (${esc(this.currentUser.role)})`;
             }
             if (logoutBtn) {
                 logoutBtn.addEventListener('click', () => this.handleLogout());
@@ -731,9 +734,9 @@ class AccountingApp {
             const whenStr = isNaN(when.getTime()) ? r.createdAt : when.toLocaleString('uz-UZ');
             row.innerHTML = `
                 <td>${whenStr}</td>
-                <td>${r.displayName || r.username || 'Noma\'lum'}</td>
+                <td>${esc(r.displayName || r.username || 'Noma\'lum')}</td>
                 <td>${this.activityActionLabel(r.method)}</td>
-                <td>${r.description || ''}</td>
+                <td>${esc(r.description || '')}</td>
             `;
             tbody.appendChild(row);
         });
@@ -997,7 +1000,7 @@ class AccountingApp {
         if (this.currentTab !== 'documents') {
             await this.switchTab('documents');
         }
-        document.getElementById('documentPreview').innerHTML = doc.html;
+        document.getElementById('documentPreview').innerHTML = documentManager.sanitize(doc.html);
         const previewSection = document.getElementById('documentPreviewSection');
         previewSection.style.display = '';
         previewSection.scrollIntoView({ behavior: 'smooth' });
@@ -1060,8 +1063,8 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${emp.name}</h4>
-                <p><strong>Lavozim:</strong> ${emp.position || '-'} </p>
+                <h4>${esc(emp.name)}</h4>
+                <p><strong>Lavozim:</strong> ${esc(emp.position || '-')} </p>
                 <p><strong>Oyma-oy maosh:</strong> ${this.formatNumber(emp.salary)} so'm</p>
                 <div class="list-item-actions">
                     <button class="btn btn-danger" onclick="app.deleteEmployee('${emp.id}')">O'chirish</button>
@@ -1124,8 +1127,8 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(r.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${emp ? emp.name : 'Noma\'lum'}</td>
-                <td>${r.period}</td>
+                <td>${esc(emp ? emp.name : 'Noma\'lum')}</td>
+                <td>${esc(r.period)}</td>
                 <td>${this.formatNumber(r.gross)} so'm</td>
                 <td>${this.formatNumber((r.deductions || 0) + (r.tax || 0))} so'm</td>
                 <td><strong>${this.formatNumber(r.net)} so'm</strong></td>
@@ -1231,12 +1234,12 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(trans.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${trans.description}</td>
+                <td>${esc(trans.description)}</td>
                 <td><span style="background: ${trans.type === 'income' ? '#10b981' : '#ef4444'}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">
                     ${trans.type === 'income' ? 'Daromad' : 'Chiqim'}
                 </span></td>
                 <td>
-                    <strong>${this.formatNumber(trans.amount)}${trans.currency ? ' ' + trans.currency : ' so\'m'}</strong>
+                    <strong>${this.formatNumber(trans.amount)}${trans.currency ? ' ' + esc(trans.currency) : ' so\'m'}</strong>
                     ${trans.amount_base ? `<div style="font-size:0.85rem;color:#666;">(${this.formatNumber(trans.amount_base)} so'm bazada)</div>` : ''}
                 </td>
             `;
@@ -1298,7 +1301,7 @@ class AccountingApp {
             const detail = `Boshlanish: ${this.formatNumber(p.opening)} | Debet: ${this.formatNumber(p.debit)} | Kredit: ${this.formatNumber(p.credit)}`;
             return `
                 <div class="balance-chart-row" title="${detail}">
-                    <div class="balance-chart-label">${p.name}</div>
+                    <div class="balance-chart-label">${esc(p.name)}</div>
                     <div class="balance-chart-track">
                         <div class="balance-chart-bar ${cls}" style="width:${pct}%"></div>
                     </div>
@@ -1426,12 +1429,12 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${client.name}</h4>
-                <p><strong>STIR:</strong> ${client.stir || 'Belgilanmagan'}</p>
-                <p><strong>Xisob raqami:</strong> ${client.bankAccount || 'Belgilanmagan'}</p>
-                <p><strong>MFO:</strong> ${client.mfo || 'Belgilanmagan'}</p>
-                <p><strong>Telefon:</strong> ${client.phone || 'Belgilanmagan'}</p>
-                <p><strong>Manzil:</strong> ${client.address || 'Belgilanmagan'}</p>
+                <h4>${esc(client.name)}</h4>
+                <p><strong>STIR:</strong> ${esc(client.stir || 'Belgilanmagan')}</p>
+                <p><strong>Xisob raqami:</strong> ${esc(client.bankAccount || 'Belgilanmagan')}</p>
+                <p><strong>MFO:</strong> ${esc(client.mfo || 'Belgilanmagan')}</p>
+                <p><strong>Telefon:</strong> ${esc(client.phone || 'Belgilanmagan')}</p>
+                <p><strong>Manzil:</strong> ${esc(client.address || 'Belgilanmagan')}</p>
                 <div class="list-item-actions">
                     <button class="btn btn-secondary" onclick="app.editClient('${client.id}')">Tahrirlash</button>
                     <button class="btn btn-danger" onclick="app.deleteClient('${client.id}')">O'chirish</button>
@@ -1555,13 +1558,13 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${supplier.name}</h4>
-                <p><strong>STIR:</strong> ${supplier.stir || 'Belgilanmagan'}</p>
-                <p><strong>Xisob raqami:</strong> ${supplier.bankAccount || 'Belgilanmagan'}</p>
-                <p><strong>MFO:</strong> ${supplier.mfo || 'Belgilanmagan'}</p>
-                <p><strong>Telefon:</strong> ${supplier.phone || 'Belgilanmagan'}</p>
-                <p><strong>Mahsulot turi:</strong> ${this.getProductTypeLabel(supplier.productType)}</p>
-                <p><strong>Manzil:</strong> ${supplier.address || 'Belgilanmagan'}</p>
+                <h4>${esc(supplier.name)}</h4>
+                <p><strong>STIR:</strong> ${esc(supplier.stir || 'Belgilanmagan')}</p>
+                <p><strong>Xisob raqami:</strong> ${esc(supplier.bankAccount || 'Belgilanmagan')}</p>
+                <p><strong>MFO:</strong> ${esc(supplier.mfo || 'Belgilanmagan')}</p>
+                <p><strong>Telefon:</strong> ${esc(supplier.phone || 'Belgilanmagan')}</p>
+                <p><strong>Mahsulot turi:</strong> ${esc(this.getProductTypeLabel(supplier.productType))}</p>
+                <p><strong>Manzil:</strong> ${esc(supplier.address || 'Belgilanmagan')}</p>
                 <div class="list-item-actions">
                     <button class="btn btn-secondary" onclick="app.editSupplier('${supplier.id}')">Tahrirlash</button>
                     <button class="btn btn-danger" onclick="app.deleteSupplier('${supplier.id}')">O'chirish</button>
@@ -1683,7 +1686,6 @@ class AccountingApp {
     }
 
     renderUnits() {
-        const esc = (v) => documentManager.esc(v);
         const search = document.getElementById('unitSearch').value.trim().toLowerCase();
         const status = document.getElementById('unitStatusFilter').value;
         const nameOf = (u) => this.unitProductNames.get(u.productId) || 'Noma\'lum';
@@ -1736,7 +1738,6 @@ class AccountingApp {
     }
 
     async openUnit(unitId) {
-        const esc = (v) => documentManager.esc(v);
         let unit, employees;
         try {
             [unit, employees] = await Promise.all([api.getProductionUnit(unitId), api.getEmployees()]);
@@ -1977,7 +1978,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Miqdor:</label>
-                    <input type="number" class="material-quantity" min="0" step="any" value="${item.quantity || 1}" required>
+                    <input type="number" class="material-quantity" min="0" step="any" value="${esc(item.quantity || 1)}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -2018,7 +2019,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Bir birlik uchun miqdor:</label>
-                    <input type="number" class="recipe-material-quantity" min="0" step="any" value="${item.quantity || 1}" required>
+                    <input type="number" class="recipe-material-quantity" min="0" step="any" value="${esc(item.quantity || 1)}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -2098,13 +2099,13 @@ class AccountingApp {
             const finishedProduct = products.find(p => p.id === recipe.finishedProductId);
             const materialSummary = recipe.materials.map(item => {
                 const product = products.find(p => p.id === item.productId);
-                return `${product ? product.name : 'Noma\'lum'} (${item.qtyPerUnit})`;
+                return `${esc(product ? product.name : 'Noma\'lum')} (${esc(item.qtyPerUnit)})`;
             }).join(', ');
 
             const row = document.createElement('tr');
             row.innerHTML = `
-                <td>${finishedProduct ? finishedProduct.name : 'Noma\'lum'}</td>
-                <td>${recipe.name}</td>
+                <td>${esc(finishedProduct ? finishedProduct.name : 'Noma\'lum')}</td>
+                <td>${esc(recipe.name)}</td>
                 <td>${materialSummary}</td>
                 <td>
                     <button class="btn btn-danger" onclick="app.deleteProductionRecipe('${recipe.id}')" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">O'chirish</button>
@@ -2208,14 +2209,14 @@ class AccountingApp {
             const costTitle = overhead > 0 ? `shundan bilvosita xarajat: ${this.formatNumber(overhead)} so'm` : '';
             const materialSummary = order.materials.map(item => {
                 const product = productMap.get(item.productId);
-                return `${product ? product.name : 'Noma\'lum'} (${item.quantity})`;
+                return `${esc(product ? product.name : 'Noma\'lum')} (${esc(item.quantity)})`;
             }).join(', ');
 
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(order.date).toLocaleDateString('uz-UZ')}</td>
-                <td title="${documentManager.esc(order.description || '').replace(/"/g, '&quot;')}">${productName}</td>
-                <td>${order.producedQuantity}</td>
+                <td title="${esc(order.description)}">${esc(productName)}</td>
+                <td>${esc(order.producedQuantity)}</td>
                 <td>${materialSummary}</td>
                 <td title="${costTitle}"><strong>${this.formatNumber(cost)} so'm</strong></td>
                 <td>
@@ -2312,11 +2313,11 @@ class AccountingApp {
 
             row.innerHTML = `
                 <td>${new Date(trans.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${client ? client.name : 'Noma\'lum'}</td>
-                <td>${supplier ? supplier.name : '-'}</td>
-                <td>${this.getCategoryLabel(trans.category)}</td>
+                <td>${esc(client ? client.name : 'Noma\'lum')}</td>
+                <td>${esc(supplier ? supplier.name : '-')}</td>
+                <td>${esc(this.getCategoryLabel(trans.category))}</td>
                 <td><span style="background: ${typeColor}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">${typeLabel}</span></td>
-                <td><strong>${amountDisplay}</strong>${baseDisplay}</td>
+                <td><strong>${esc(amountDisplay)}</strong>${baseDisplay}</td>
                 <td>
                     <button class="btn btn-danger" onclick="app.deleteTransaction('${trans.id}')" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">O'chirish</button>
                 </td>
@@ -2463,10 +2464,10 @@ class AccountingApp {
             const meta = this.docExchangeStatusMeta(status);
             const row = document.createElement('tr');
             row.innerHTML = `
-                <td>${this.docExchangeTypeIcon(doc.type)} ${documentManager.typeLabels[doc.type] || doc.type}</td>
-                <td>${doc.number}</td>
+                <td>${this.docExchangeTypeIcon(doc.type)} ${esc(documentManager.typeLabels[doc.type] || doc.type)}</td>
+                <td>${esc(doc.number)}</td>
                 <td>${documentManager.formatDate(doc.date)}</td>
-                <td>${partyName}</td>
+                <td>${esc(partyName)}</td>
                 <td>
                     <select class="doc-status-select ${meta.cls}" onchange="app.updateDocumentStatus('${doc.id}', this.value)">
                         <option value="created" ${status === 'created' ? 'selected' : ''}>Yaratildi</option>
@@ -2620,7 +2621,7 @@ class AccountingApp {
             const percentage = totalIncome > 0 ? ((amount / totalIncome) * 100).toFixed(2) : 0;
             html += `
                 <tr>
-                    <td>${this.getCategoryLabel(cat)}</td>
+                    <td>${esc(this.getCategoryLabel(cat))}</td>
                     <td>${this.formatNumber(amount)} so'm</td>
                     <td>${percentage}%</td>
                 </tr>
@@ -2645,7 +2646,7 @@ class AccountingApp {
             const percentage = totalExpense > 0 ? ((amount / totalExpense) * 100).toFixed(2) : 0;
             html += `
                 <tr>
-                    <td>${this.getCategoryLabel(cat)}</td>
+                    <td>${esc(this.getCategoryLabel(cat))}</td>
                     <td>${this.formatNumber(amount)} so'm</td>
                     <td>${percentage}%</td>
                 </tr>
@@ -2693,8 +2694,8 @@ class AccountingApp {
             html += `
                 <tr>
                     <td>${new Date(order.date).toLocaleDateString('uz-UZ')}</td>
-                    <td>${product ? product.name : 'Noma\'lum'}</td>
-                    <td>${order.producedQuantity}</td>
+                    <td>${esc(product ? product.name : 'Noma\'lum')}</td>
+                    <td>${esc(order.producedQuantity)}</td>
                     <td>${this.formatNumber(order.productionCost || 0)} so'm</td>
                 </tr>
             `;
@@ -2771,8 +2772,8 @@ class AccountingApp {
             const balance = acc.nature === 'credit' ? (l.credit - l.debit) : (l.debit - l.credit);
             html += `
                 <tr>
-                    <td>${code}</td>
-                    <td>${acc.name}</td>
+                    <td>${esc(code)}</td>
+                    <td>${esc(acc.name)}</td>
                     <td>${this.formatNumber(l.debit)} so'm</td>
                     <td>${this.formatNumber(l.credit)} so'm</td>
                     <td><strong>${this.formatNumber(balance)} so'm</strong></td>
@@ -3895,11 +3896,11 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.className = rowClass;
             row.innerHTML = `
-                <td>${product.name}</td>
-                <td>${this.getCategoryLabel(product.category)}</td>
-                <td>${product.unit}</td>
-                <td><strong>${product.stock}</strong></td>
-                <td>${product.minStock}</td>
+                <td>${esc(product.name)}</td>
+                <td>${esc(this.getCategoryLabel(product.category))}</td>
+                <td>${esc(product.unit)}</td>
+                <td><strong>${esc(product.stock)}</strong></td>
+                <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>
                 <td><strong>${this.formatNumber(totalValue)} so'm</strong></td>
@@ -3953,11 +3954,11 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.className = rowClass;
             row.innerHTML = `
-                <td>${product.name}</td>
-                <td>${this.getCategoryLabel(product.category)}</td>
-                <td>${product.unit}</td>
-                <td><strong>${product.stock}</strong></td>
-                <td>${product.minStock}</td>
+                <td>${esc(product.name)}</td>
+                <td>${esc(this.getCategoryLabel(product.category))}</td>
+                <td>${esc(product.unit)}</td>
+                <td><strong>${esc(product.stock)}</strong></td>
+                <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>
                 <td><strong>${this.formatNumber(totalValue)} so'm</strong></td>

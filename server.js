@@ -4,28 +4,71 @@ const bodyParser = require('body-parser');
 const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const fs = require('fs');
 const path = require('path');
-const { randomUUID } = require('crypto');
+const { randomUUID, randomBytes } = require('crypto');
 require('dotenv').config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+const DB_FILE = path.resolve(process.env.DB_PATH || './accounting.db');
+const DATA_DIR = path.dirname(DB_FILE);
+
+// Kodda yoki .env.example'da ochiq turgan kalit bilan har kim admin tokeni yasay oladi. Shuning uchun
+// JWT_SECRET berilmagan yoki namunadagi qiymat qolgan bo'lsa, tasodifiy kalit yaratilib, baza yonida saqlanadi.
+const loadJwtSecret = () => {
+    const fromEnv = process.env.JWT_SECRET || '';
+    if (fromEnv && !fromEnv.startsWith('your-')) {
+        if (fromEnv.length < 32) console.warn('OGOHLANTIRISH: JWT_SECRET juda qisqa, kamida 32 belgi tavsiya etiladi');
+        return fromEnv;
+    }
+    const file = path.join(DATA_DIR, '.jwt-secret');
+    try {
+        const saved = fs.readFileSync(file, 'utf8').trim();
+        if (saved.length >= 64) return saved;
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+    const secret = randomBytes(48).toString('hex');
+    fs.writeFileSync(file, secret, { mode: 0o600 });
+    console.log(`JWT kaliti yaratildi: ${file}`);
+    return secret;
+};
+const JWT_SECRET = loadJwtSecret();
 const BASE_CURRENCY = process.env.BASE_CURRENCY || 'UZS';
 
+// Teskari proksi (Caddy, Nginx) ortida TRUST_PROXY=1 qo'ying - aks holda hamma mijoz bitta IP bo'lib ko'rinadi
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+    res.set({
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    });
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
+    next();
+});
+
 // Middleware
-app.use(cors());
+// Boshqa domendagi sahifalar API'ga kira olmaydi. Kerak bo'lsa: CORS_ORIGIN=https://a.uz,https://b.uz
+if (process.env.CORS_ORIGIN) app.use(cors({ origin: process.env.CORS_ORIGIN.split(',').map(o => o.trim()) }));
 // Zaxira fayli katta bo'ladi (hujjat matnlari) - faqat shu manzilga va faqat admin uchun katta limit
 app.use('/api/backup/restore', (req, res, next) => authenticate(req, res, next),
     (req, res, next) => requireRole('admin')(req, res, next), bodyParser.json({ limit: '100mb' }));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
-// Serve static files
-app.use(express.static(path.join(__dirname)));
+// Faqat frontend fayllari beriladi. Butun papkani ochish bazani (accounting.db) ham hammaga berib qo'yardi.
+app.get(['/', '/index.html'], (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.use('/css', express.static(path.join(__dirname, 'css')));
+app.use('/js', express.static(path.join(__dirname, 'js')));
 
 // Database initialization
-const DB_FILE = './accounting.db';
 const db = new sqlite3.Database(DB_FILE, (err) => {
     if (err) console.error('Database connection error:', err);
     else console.log('Connected to SQLite database');
@@ -453,7 +496,7 @@ const getSettingsObject = async () => {
 
 // ==================== AUTH MIDDLEWARE ====================
 
-const authenticate = (req, res, next) => {
+const authenticate = async (req, res, next) => {
     const token = req.headers.authorization?.split(' ')[1];
     if (!token) {
         return res.status(401).json({ error: 'No token provided' });
@@ -461,11 +504,14 @@ const authenticate = (req, res, next) => {
 
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
-        req.user = decoded;
-        next();
+        // Rol tokendan emas, bazadan olinadi - o'zgartirilgan huquq darhol kuchga kiradi
+        const user = await dbGet('SELECT id, username, name, role FROM users WHERE id = ?', [decoded.userId]);
+        if (!user) return res.status(401).json({ error: 'Invalid token' });
+        req.user = { userId: user.id, username: user.username, name: user.name, role: user.role };
     } catch (err) {
         return res.status(401).json({ error: 'Invalid token' });
     }
+    next();
 };
 
 const requireRole = (...roles) => (req, res, next) => {
@@ -550,6 +596,10 @@ app.post('/api/auth/register', async (req, res) => {
             return res.status(400).json({ error: 'Missing required fields' });
         }
 
+        if (typeof password !== 'string' || password.length < 8) {
+            return res.status(400).json({ error: "Parol kamida 8 belgidan iborat bo'lsin" });
+        }
+
         const userCount = await dbGet('SELECT COUNT(*) as count FROM users');
         const isBootstrap = userCount.count === 0;
 
@@ -558,13 +608,14 @@ app.post('/api/auth/register', async (req, res) => {
         } else {
             const token = req.headers.authorization?.split(' ')[1];
             if (!token) return res.status(401).json({ error: 'No token provided' });
-            let decoded;
+            let caller;
             try {
-                decoded = jwt.verify(token, JWT_SECRET);
+                const decoded = jwt.verify(token, JWT_SECRET);
+                caller = await dbGet('SELECT role FROM users WHERE id = ?', [decoded.userId]);
             } catch (e) {
                 return res.status(401).json({ error: 'Invalid token' });
             }
-            if (decoded.role !== 'admin') {
+            if (!caller || caller.role !== 'admin') {
                 return res.status(403).json({ error: 'Only admins can register new users' });
             }
             role = role || 'user';
@@ -584,32 +635,48 @@ app.post('/api/auth/register', async (req, res) => {
     }
 });
 
+// Parolni tanlab ko'rishga qarshi: bitta IP + login uchun 15 daqiqada 10 ta xato urinish
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+const loginFailures = new Map();
+setInterval(() => {
+    const now = Date.now();
+    loginFailures.forEach((entry, key) => { if (entry.resetAt <= now) loginFailures.delete(key); });
+}, LOGIN_WINDOW_MS).unref();
+// Mavjud bo'lmagan login ham shuncha vaqt olsin - javob tezligidan login borligi bilinmaydi
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
+
 // Login
-app.post('/api/auth/login', (req, res) => {
-    const { username, password } = req.body;
-
-    if (!username || !password) {
-        return res.status(400).json({ error: 'Missing username or password' });
-    }
-
-    db.get('SELECT * FROM users WHERE username = ?', [username], (err, user) => {
-        if (err || !user) {
-            return res.status(401).json({ error: 'Invalid credentials' });
+app.post('/api/auth/login', async (req, res) => {
+    try {
+        const { username, password } = req.body;
+        if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+            return res.status(400).json({ error: 'Missing username or password' });
         }
 
-        const passwordMatch = bcrypt.compareSync(password, user.password);
-        if (!passwordMatch) {
-            return res.status(401).json({ error: 'Invalid credentials' });
+        const key = `${req.ip}|${username}`;
+        let entry = loginFailures.get(key);
+        if (!entry || entry.resetAt <= Date.now()) entry = { count: 0, resetAt: Date.now() + LOGIN_WINDOW_MS };
+        if (entry.count >= LOGIN_MAX_FAILURES) {
+            const minutes = Math.ceil((entry.resetAt - Date.now()) / 60000);
+            return res.status(429).json({ error: `Juda ko'p xato urinish. ${minutes} daqiqadan keyin qayta urinib ko'ring` });
         }
+        // Tekshiruvdan oldin sanaladi - parallel yuborilgan urinishlar ham cheklovdan o'tib ketmaydi
+        entry.count++;
+        loginFailures.set(key, entry);
+
+        const user = await dbGet('SELECT * FROM users WHERE username = ?', [username]);
+        const passwordMatch = await bcrypt.compare(password, user ? user.password : DUMMY_HASH);
+        if (!user || !passwordMatch) return res.status(401).json({ error: 'Invalid credentials' });
+        loginFailures.delete(key);
 
         const token = jwt.sign(
             { userId: user.id, username: user.username, role: user.role, name: user.name },
             JWT_SECRET,
             { expiresIn: '24h' }
         );
-
         res.json({ token, user: { id: user.id, username: user.username, name: user.name, role: user.role } });
-    });
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // Restore session info from a stored token (used on page reload)
@@ -1726,6 +1793,31 @@ app.use((err, req, res, next) => {
     console.error('Server error:', err);
     res.status(500).json({ error: 'Internal server error' });
 });
+
+// ==================== KUNLIK ZAXIRA ====================
+// Har kuni bazaning to'liq nusxasi olinadi, oxirgi 30 tasi saqlanadi. Tiklash: SERVER_README.md
+
+const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || path.join(DATA_DIR, 'backups'));
+const BACKUP_KEEP = 30;
+
+const runDailyBackup = async () => {
+    const d = new Date();
+    const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const target = path.join(BACKUP_DIR, `accounting-${day}.db`);
+    if (fs.existsSync(target)) return;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
+    // Chala nusxa tayyor zaxira bo'lib ko'rinmasin: avval vaqtinchalik nomga yoziladi
+    const temp = `${target}.tmp`;
+    fs.rmSync(temp, { force: true });
+    await dbRun('VACUUM INTO ?', [temp]);
+    fs.renameSync(temp, target);
+    const files = fs.readdirSync(BACKUP_DIR).filter(f => /^accounting-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+    files.slice(0, -BACKUP_KEEP).forEach(f => fs.unlinkSync(path.join(BACKUP_DIR, f)));
+    console.log(`Kunlik zaxira olindi: ${target}`);
+};
+const backupQuietly = () => runDailyBackup().catch(err => console.error('ZAXIRA OLINMADI:', err.message));
+setTimeout(backupQuietly, 5000).unref();
+setInterval(backupQuietly, 60 * 60 * 1000).unref();
 
 // ==================== START SERVER ====================
 
