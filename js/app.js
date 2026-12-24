@@ -53,7 +53,7 @@ class AccountingApp {
             manager: all,
             foreman: ['production', 'inventory'],
             storekeeper: ['inventory', 'suppliers'],
-            seller: ['clients', 'inventory', 'transactions', 'sales', 'documents'],
+            seller: ['orders', 'clients', 'inventory', 'sales', 'documents'],
             accountant: all.filter(t => !['activity', 'settings'].includes(t))
         };
         return byRole[this.currentUser.role] || [];
@@ -167,7 +167,7 @@ class AccountingApp {
 
         if (list.length === 0) {
             list = [
-                { code: 'UZS', name: 'Uzbekistani Som', symbol: "so'" },
+                { code: 'UZS', name: 'Uzbekistani Som', symbol: "so'm" },
                 { code: 'USD', name: 'US Dollar', symbol: '$' },
                 { code: 'EUR', name: 'Euro', symbol: '€' }
             ];
@@ -264,12 +264,13 @@ class AccountingApp {
 
     getCurrencySymbol(code) {
         const currency = (this.currencies || []).find(c => c.code === code);
-        return currency?.symbol || code;
+        // Eski bazalarda so'm belgisi "so'" bo'lib saqlangan
+        return code === 'UZS' ? "so'm" : (currency?.symbol || code);
     }
 
     formatCurrency(amount, code) {
         const showSymbol = (this.settings && this.settings.showCurrencySymbol) !== false;
-        const currencyText = showSymbol ? this.getCurrencySymbol(code) : (code || "so'");
+        const currencyText = showSymbol ? this.getCurrencySymbol(code) : (code || "so'm");
         return `${this.formatNumber(amount)} ${currencyText}`;
     }
 
@@ -483,6 +484,15 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('orderForm').addEventListener('submit', (e) => this.handleAddOrder(e));
+        document.getElementById('orderRows').addEventListener('input', () => this.updateOrderTotal());
+        document.getElementById('addOrderRowBtn').addEventListener('click', () => this.addOrderRow());
+        document.getElementById('saleSearch').addEventListener('input', () => this.renderSales());
+        document.getElementById('saleFilter').addEventListener('change', () => this.renderSales());
+        document.getElementById('saleInvoiceForm').addEventListener('submit', (e) => this.handleSaleInvoice(e));
+        document.getElementById('salePaymentForm').addEventListener('submit', (e) => this.handleSalePayment(e));
+        document.getElementById('saleDeliveryForm').addEventListener('submit', (e) => this.handleSaleDelivery(e));
+        document.getElementById('saleCancelBtn').addEventListener('click', () => this.cancelSalePart('sale'));
         document.getElementById('userForm').addEventListener('submit', (e) => this.handleAddUser(e));
         document.getElementById('passwordForm').addEventListener('submit', (e) => this.handlePasswordSubmit(e));
         document.getElementById('changePasswordBtn').addEventListener('click', () => this.openPasswordModal());
@@ -519,6 +529,7 @@ class AccountingApp {
             closeBtn.addEventListener('click', () => {
                 document.getElementById('addProductModal').style.display = 'none';
                 document.getElementById('unitModal').style.display = 'none';
+                document.getElementById('saleModal').style.display = 'none';
                 document.getElementById('passwordModal').style.display = 'none';
                 document.getElementById('stockMovementModal').style.display = 'none';
             });
@@ -542,7 +553,7 @@ class AccountingApp {
                 document.getElementById('confirmModalCancel').click();
                 return;
             }
-            ['addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal'].forEach(id => {
+            ['addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal'].forEach(id => {
                 const modal = document.getElementById(id);
                 if (modal && modal.style.display === 'block') modal.style.display = 'none';
             });
@@ -707,6 +718,8 @@ class AccountingApp {
             return this.displaySuppliers();
         } else if (tabName === 'transactions') {
             return this.displayTransactions();
+        } else if (tabName === 'orders') {
+            return this.loadOrders();
         } else if (tabName === 'sales') {
             return this.loadSales();
         } else if (tabName === 'payroll') {
@@ -722,6 +735,233 @@ class AccountingApp {
         } else if (tabName === 'activity') {
             return this.loadActivityLog();
         }
+    }
+
+    // SAVDO: buyurtma -> sotuv -> to'lov -> yetkazish
+    async loadOrders() {
+        [this.sales, this.saleProducts, this.settings] = await Promise.all([api.getSales(), api.getProducts(), api.getSettings()]);
+        const clients = await api.getClients();
+        const select = document.getElementById('orderClient');
+        const current = select.value;
+        select.innerHTML = '<option value="">-- Tanlang --</option>'
+            + clients.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        select.value = current;
+        if (!document.getElementById('orderDate').value) document.getElementById('orderDate').value = this.today();
+        if (!document.querySelector('#orderRows .material-row')) this.addOrderRow();
+        this.updateOrderTotal();
+        this.renderSales();
+    }
+
+    today() {
+        const d = new Date();
+        return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    }
+
+    addOrderRow() {
+        const row = document.createElement('div');
+        row.className = 'material-row';
+        row.innerHTML = `
+            <div class="form-grid material-row-grid">
+                <div><label>Mahsulot:</label><select class="order-product" required>
+                    <option value="">-- Tanlang --</option>
+                    ${this.saleProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (qoldiq ${esc(p.stock || 0)} ${esc(p.unit || '')})</option>`).join('')}
+                </select></div>
+                <div><label>Miqdor:</label><input type="number" class="order-quantity" min="0" step="any" value="1" required></div>
+                <div><label>Narxi (QQSsiz, so'm):</label><input type="number" class="order-price" min="0" step="any" required></div>
+                <div class="material-row-actions"><button type="button" class="btn btn-danger">O'chirish</button></div>
+            </div>`;
+        row.querySelector('.order-product').addEventListener('change', (e) => {
+            const product = this.saleProducts.find(p => p.id === e.target.value);
+            row.querySelector('.order-price').value = (product && product.sellingPrice) || '';
+            this.updateOrderTotal();
+        });
+        row.querySelector('button').addEventListener('click', () => {
+            row.remove();
+            if (!document.querySelector('#orderRows .material-row')) this.addOrderRow();
+            this.updateOrderTotal();
+        });
+        document.getElementById('orderRows').appendChild(row);
+    }
+
+    orderLines() {
+        return [...document.querySelectorAll('#orderRows .material-row')].map(row => ({
+            productId: row.querySelector('.order-product').value,
+            quantity: row.querySelector('.order-quantity').value,
+            price: row.querySelector('.order-price').value
+        }));
+    }
+
+    updateOrderTotal() {
+        const subtotal = this.orderLines().reduce((sum, l) => sum + (parseFloat(l.quantity) || 0) * (parseFloat(l.price) || 0), 0);
+        const vatRate = this.settings.taxRegime === 'soddalashtirilgan' ? 0 : parseFloat(this.settings.taxVAT) || 0;
+        document.getElementById('orderTotal').textContent =
+            `${this.formatNumber(subtotal)} + QQS ${vatRate}% = ${this.formatNumber(subtotal * (1 + vatRate / 100))} so'm`;
+    }
+
+    async handleAddOrder(e) {
+        e.preventDefault();
+        let sale;
+        try {
+            sale = await this.withLoading(document.getElementById('orderSubmitBtn'), () => api.addSale({
+                clientId: document.getElementById('orderClient').value,
+                date: document.getElementById('orderDate').value,
+                dueDate: document.getElementById('orderDueDate').value,
+                description: document.getElementById('orderDescription').value.trim(),
+                lineItems: this.orderLines()
+            }));
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('orderForm').reset();
+        document.getElementById('orderRows').innerHTML = '';
+        await this.loadOrders();
+        this.showMessage(`${sale.number} ochildi`, 'success');
+        await this.openSale(sale.id);
+    }
+
+    saleStatus(sale) {
+        return { open: '🟡 Buyurtma', sold: '📦 Sotildi, yetkazilmagan', delivered: '✅ Yetkazildi' }[sale.status];
+    }
+
+    renderSales() {
+        const inBase = (s) => s.remaining * s.rate;
+        const sold = this.sales.filter(s => s.status !== 'open');
+        document.getElementById('salesOpenCount').textContent = this.sales.length - sold.length;
+        document.getElementById('salesDebt').textContent = this.formatNumber(sold.reduce((sum, s) => sum + inBase(s), 0));
+        document.getElementById('salesUndelivered').textContent = this.sales.filter(s => s.status === 'sold').length;
+
+        const search = document.getElementById('saleSearch').value.trim().toLowerCase();
+        const filter = document.getElementById('saleFilter').value;
+        const rows = this.sales.filter(s => (!filter || (filter === 'debt' ? s.status !== 'open' && s.remaining > 0 : s.status === filter))
+            && (!search || [s.number, s.invoice?.number, s.clientName, ...s.lineItems.flatMap(l => l.serials || [])]
+                .some(v => String(v || '').toLowerCase().includes(search))));
+        document.getElementById('salesTableBody').innerHTML = rows.map(s => {
+            const late = s.status === 'open' && s.dueDate && s.dueDate < this.today();
+            return `
+                <tr>
+                    <td><strong>${esc(s.number)}</strong>${s.invoice && s.orderId ? `<br><small>${esc(s.invoice.number)}</small>` : ''}</td>
+                    <td>${esc(s.clientName || '-')}</td>
+                    <td>${esc(String(s.date).split('T')[0])}${s.status === 'open' && s.dueDate ? `<br><small>${late ? '⚠️ muddati o\'tgan: ' : 'muddat: '}${esc(s.dueDate)}</small>` : ''}</td>
+                    <td>${esc(this.formatCurrency(s.total, s.currency))}</td>
+                    <td>${esc(this.formatCurrency(s.paid, s.currency))}</td>
+                    <td>${s.remaining > 0 ? `<strong>${esc(this.formatCurrency(s.remaining, s.currency))}</strong>` : '0'}</td>
+                    <td>${this.saleStatus(s)}</td>
+                    <td><button class="btn btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.openSale('${esc(s.id)}')">Ochish</button></td>
+                </tr>`;
+        }).join('') || '<tr><td colspan="8" class="empty-state">Savdo yo\'q</td></tr>';
+    }
+
+    async openSale(id) {
+        try {
+            this.renderSale(await api.getSaleById(id));
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('saleModal').style.display = 'block';
+    }
+
+    renderSale(sale) {
+        this.currentSale = sale;
+        const money = (v) => esc(this.formatCurrency(v, sale.currency));
+        const show = (elementId, visible) => { document.getElementById(elementId).style.display = visible ? '' : 'none'; };
+        document.getElementById('saleModalTitle').textContent = `${sale.number} — ${sale.clientName || 'Mijozsiz'}`;
+        document.getElementById('saleInfo').innerHTML = `
+            <p>${this.saleStatus(sale)}${sale.invoice ? ` · ${esc(sale.invoice.number)}, ${esc(String(sale.invoice.date).split('T')[0])}` : ''}</p>
+            ${sale.description ? `<p>${esc(sale.description)}</p>` : ''}
+            ${sale.invoice?.deliveredAt ? `<p>Yetkazildi: ${esc([sale.invoice.deliveredAt.split('T')[0], sale.invoice.deliveryAddress, sale.invoice.deliveredTo].filter(Boolean).join(', '))}</p>` : ''}
+            <table class="transactions-table">
+                <thead><tr><th>Mahsulot</th><th>Miqdor</th><th>Narxi</th><th>Summa</th></tr></thead>
+                <tbody>${sale.lineItems.map(l => `<tr>
+                    <td>${esc(l.productName)}${l.serials ? `<br><small>${esc(l.serials.join(', '))}</small>` : ''}</td>
+                    <td>${esc(l.quantity)} ${esc(l.unit)}</td><td>${money(l.price)}</td><td>${money(l.quantity * l.price)}</td></tr>`).join('')}</tbody>
+            </table>
+            <p>QQS ${esc(sale.vatRate || 0)}%: ${money(sale.vatAmount || 0)}. Jami: <strong>${money(sale.total)}</strong>.
+               To'langan: ${money(sale.paid)}. Qoldiq: <strong>${money(sale.remaining)}</strong></p>`;
+
+        show('saleInvoiceForm', sale.status === 'open');
+        if (sale.status === 'open') {
+            document.getElementById('saleInvoiceDate').value = this.today();
+            document.getElementById('saleUnits').innerHTML = Object.entries(sale.availableUnits).filter(([, units]) => units.length).map(([productId, units]) => `
+                <div><strong>${esc(sale.lineItems.find(l => l.productId === productId).productName)}: seriya raqamini belgilang</strong>
+                    <div class="sale-units">${units.map(u => `<label><input type="checkbox" value="${esc(u.id)}"> ${esc(u.serial)}</label>`).join('')}</div>
+                </div>`).join('');
+        }
+
+        document.getElementById('salePayments').innerHTML = sale.payments.map(p => `<tr>
+            <td>${esc(String(p.date).split('T')[0])}</td><td>${money(p.amount)}</td><td>${esc(p.description)}</td>
+            <td>${this.canSeeCost() ? `<button class="btn btn-danger" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.cancelSalePart('payment', '${esc(p.id)}')">Bekor qilish</button>` : ''}</td></tr>`).join('')
+            || '<tr><td colspan="4" class="empty-state">To\'lov yo\'q</td></tr>';
+        show('salePaymentForm', sale.remaining > 0);
+        document.getElementById('salePaymentForm').reset();
+        document.getElementById('salePaymentAmount').value = sale.remaining;
+        document.getElementById('salePaymentDate').value = this.today();
+
+        show('saleDeliveryForm', sale.status === 'sold');
+        document.getElementById('saleDeliveryForm').reset();
+        document.getElementById('saleDeliveryDate').value = this.today();
+
+        const cancelBtn = document.getElementById('saleCancelBtn');
+        cancelBtn.style.display = this.canDelete() ? '' : 'none';
+        cancelBtn.textContent = sale.invoice ? 'Sotuvni bekor qilish' : 'Buyurtmani bekor qilish';
+    }
+
+    // Savdo oynasidagi amal: bajaradi, oynani va ro'yxatni yangilaydi
+    async saleAction(action, message) {
+        const { id } = this.currentSale;
+        try {
+            await action(id);
+        } catch (err) {
+            // Yetishmagan mahsulotlar ro'yxati uzun bo'lishi mumkin
+            await this.alertDialog(err.message, 'Bajarilmadi');
+            return false;
+        }
+        await this.loadOrders();
+        this.showMessage(message, 'success');
+        if (this.sales.some(s => s.id === id)) await this.openSale(id);
+        else document.getElementById('saleModal').style.display = 'none';
+        return true;
+    }
+
+    handleSaleInvoice(e) {
+        e.preventDefault();
+        const unitIds = [...document.querySelectorAll('#saleUnits input:checked')].map(i => i.value);
+        const date = document.getElementById('saleInvoiceDate').value;
+        return this.withLoading(document.getElementById('saleInvoiceBtn'),
+            () => this.saleAction((id) => api.invoiceSale(id, { date, unitIds }), 'Sotildi, ombordan chiqarildi'));
+    }
+
+    handleSalePayment(e) {
+        e.preventDefault();
+        const value = (name) => document.getElementById(`salePayment${name}`).value;
+        const payment = { amount: value('Amount'), date: value('Date'), method: value('Method'), note: value('Note').trim() };
+        return this.withLoading(document.getElementById('salePaymentBtn'),
+            () => this.saleAction((id) => api.addSalePayment(id, payment), 'To\'lov yozildi'));
+    }
+
+    handleSaleDelivery(e) {
+        e.preventDefault();
+        const value = (name) => document.getElementById(`saleDelivery${name}`).value.trim();
+        const data = { date: value('Date'), address: value('Address'), receiver: value('Receiver') };
+        return this.withLoading(document.getElementById('saleDeliveryBtn'),
+            () => this.saleAction((id) => api.deliverSale(id, data), 'Yetkazildi deb belgilandi'));
+    }
+
+    async cancelSalePart(part, paymentId) {
+        const sale = this.currentSale;
+        const kind = part === 'payment' ? 'payment' : (sale.invoice ? 'invoice' : 'order');
+        const question = {
+            payment: 'To\'lov bekor qilinsinmi?',
+            invoice: 'Sotuv bekor qilinsinmi? Mahsulot omborga qaytadi.',
+            order: 'Buyurtma bekor qilinsinmi?'
+        }[kind];
+        if (!(await this.confirmDialog(question))) return;
+        await this.saleAction(() => ({
+            payment: () => api.deleteTransaction(paymentId),
+            invoice: () => api.deleteInvoice(sale.invoice.id),
+            order: () => api.deleteSale(sale.id)
+        })[kind](), 'Bekor qilindi');
     }
 
     // DOCUMENTS (Hujjatlar)
@@ -962,7 +1202,8 @@ class AccountingApp {
         if (invoice) {
             items = (invoice.lineItems || []).map(li => {
                 const product = productMap.get(li.productId);
-                return { name: product ? product.name : li.productId, quantity: li.quantity, price: li.price };
+                const serials = li.serials ? ` (seriya raqami: ${li.serials.join(', ')})` : '';
+                return { name: (product ? product.name : li.productId) + serials, quantity: li.quantity, price: li.price };
             });
             currency = invoice.currency;
             if (!effectiveClient && invoice.clientId) effectiveClient = await api.getClientById(invoice.clientId).catch(() => null);
@@ -979,7 +1220,8 @@ class AccountingApp {
             number,
             items,
             currency,
-            vatRate: (this.settings && this.settings.taxVAT) || 12,
+            vatRate: invoice ? invoice.vatRate : (this.settings && this.settings.taxVAT) || 12,
+            totals: invoice ? { vatAmount: invoice.vatAmount || 0, total: invoice.total } : null,
             subject: document.getElementById('docContractSubject')?.value.trim(),
             amount: parseFloat(contractAmountField?.value) || parseFloat(cashAmountField?.value) || 0,
             term: document.getElementById('docContractTerm')?.value.trim(),
@@ -1039,7 +1281,7 @@ class AccountingApp {
             partyType === 'supplier' ? t.supplierId === partyId : t.clientId === partyId
         );
 
-        // Mijoz uchun: 'income' — mijozning bizga qarzi (Debet), 'expense' — mijozdan olingan to'lov (Kredit)
+        // Mijoz uchun: 'income' — mijozning bizga qarzi (Debet), 'payment' — mijozdan olingan to'lov (Kredit)
         // Yetkazib beruvchi uchun: 'expense' — bizning unga qarzimiz (Debet), 'income' — unga qilingan to'lov (Kredit)
         const toDebitCredit = (t) => {
             const isDebit = partyType === 'supplier' ? t.type === 'expense' : t.type === 'income';
@@ -1314,6 +1556,13 @@ class AccountingApp {
         await this.displayRecentTransactions();
     }
 
+    transactionType(trans) {
+        return {
+            income: { label: 'Daromad', color: '#10b981' },
+            payment: { label: 'Mijoz to\'lovi', color: '#0e7490' }
+        }[trans.type] || { label: 'Chiqim', color: '#ef4444' };
+    }
+
     async displayRecentTransactions() {
         const all = await api.getTransactions();
         const recent = all.slice(0, 5);
@@ -1330,8 +1579,8 @@ class AccountingApp {
             row.innerHTML = `
                 <td>${new Date(trans.date).toLocaleDateString('uz-UZ')}</td>
                 <td>${esc(trans.description)}</td>
-                <td><span style="background: ${trans.type === 'income' ? '#10b981' : '#ef4444'}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">
-                    ${trans.type === 'income' ? 'Daromad' : 'Chiqim'}
+                <td><span style="background: ${this.transactionType(trans).color}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">
+                    ${this.transactionType(trans).label}
                 </span></td>
                 <td>
                     <strong>${this.formatNumber(trans.amount)}${trans.currency ? ' ' + esc(trans.currency) : ' so\'m'}</strong>
@@ -1795,7 +2044,7 @@ class AccountingApp {
         const btn = 'style="padding: 0.4rem 0.8rem; font-size: 0.8rem;"';
         tbody.innerHTML = rows.map(u => {
             const stage = this.stages[u.currentStage - 1];
-            const label = u.status === 'done' ? '✅ Tayyor'
+            const label = u.status === 'done' ? (u.sold ? '🛒 Sotilgan' : '✅ Tayyor')
                 : `${u.status === 'scrapped' ? '❌ Yaroqsiz: ' : ''}${u.currentStage}/${this.stages.length} ${stage.name}`;
             return `
                 <tr>
@@ -2401,8 +2650,7 @@ class AccountingApp {
             const supplier = supplierMap.get(trans.supplierId);
             const row = document.createElement('tr');
 
-            const typeLabel = trans.type === 'income' ? 'Daromad' : 'Chiqim';
-            const typeColor = trans.type === 'income' ? '#10b981' : '#ef4444';
+            const { label: typeLabel, color: typeColor } = this.transactionType(trans);
             const amountDisplay = trans.currency ? this.formatCurrency(trans.amount, trans.currency) : `${this.formatNumber(trans.amount)} so'm`;
             const baseDisplay = trans.amount_base ? `<div style="font-size:0.8rem;color:#666;">(${this.formatNumber(trans.amount_base)} so'm bazada)</div>` : '';
 
@@ -3221,19 +3469,21 @@ class AccountingApp {
 
         try {
             const [clients, suppliers, products, transactions, invoices, employees,
-                productionRecipes, productionOrders, documents, units] = await Promise.all([
+                productionRecipes, productionOrders, documents, units, sales] = await Promise.all([
                 api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits()
+                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits(), api.getSales()
             ]);
             await Promise.all(documents.map(d => api.deleteDocument(d.id)));
             // Mahsulotlar avval bekor qilinadi - aks holda sotilib ketgan mahsulot buyurtmasini bekor qilib bo'lmaydi
             await Promise.all(products.map(p => api.deleteProduct(p.id)));
+            // To'lovi bor savdo bekor bo'lmaydi, shuning uchun avval tranzaksiyalar
+            await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
             await Promise.all(invoices.map(i => api.deleteInvoice(i.id)));
+            await Promise.all(sales.filter(s => s.orderId).map(s => api.deleteSale(s.id)));
             await Promise.all(productionOrders.map(o => api.deleteProductionOrder(o.id)));
             // Tayyor donalar o'z buyurtmasi bilan birga bekor bo'ladi
             await Promise.all(units.filter(u => u.status !== 'done').map(u => api.deleteProductionUnit(u.id)));
             await Promise.all(productionRecipes.map(r => api.deleteProductionRecipe(r.id)));
-            await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
             await Promise.all(employees.map(e => api.deleteEmployee(e.id)));
             await Promise.all(clients.map(c => api.deleteClient(c.id)));
             await Promise.all(suppliers.map(s => api.deleteSupplier(s.id)));
@@ -3402,7 +3652,7 @@ class AccountingApp {
                 docNumber: '',
                 mfo: (party && party.mfo) || '',
                 debit: t.type === 'expense' ? t.amount : '',
-                credit: t.type === 'income' ? t.amount : '',
+                credit: t.type === 'expense' ? '' : t.amount,
                 description: t.description || '',
                 type: t.type,
                 category: t.category
@@ -3463,6 +3713,8 @@ class AccountingApp {
                 if (!r.date || (!debit && !credit)) continue;
 
                 const t = String(r.type || '').toLowerCase();
+                // Savdo to'lovi eksportdan qaytib kelsa daromad bo'lib qolmasin - u Savdo bo'limida kiritiladi
+                if (t === 'payment') continue;
                 let type = null;
                 if (t.includes('income') || t.includes('daromad') || t.includes('xarid')) type = 'income';
                 else if (t.includes('expense') || t.includes('chiqim') || t.includes('xaraj')) type = 'expense';
@@ -4197,6 +4449,7 @@ class AccountingApp {
     getCategoryLabel(category) {
         const transactionLabels = {
             'sales': '📦 Sotuvlar',
+            'client_payment': '💳 Mijoz to\'lovi',
             'services': '🔧 Xizmatlar',
             'materials': '📋 Materiallar xaridi',
             'cogs': '🏷️ Sotilgan mahsulot tannarxi (COGS)',

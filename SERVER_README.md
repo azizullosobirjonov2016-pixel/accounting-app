@@ -238,6 +238,19 @@ Response: `{ token, user: { id, username, name, role } }`
 
 ---
 
+## 🛒 Savdo (Sales)
+
+Buyurtma -> sotuv (faktura) -> to'lov -> yetkazish. Hammasi `/api/sales` da:
+
+- `GET /sales`, `GET /sales/:id` - jami, to'langan, qoldiq, holat (`open` | `sold` | `delivered`), sotuvdagi seriya raqamlari
+- `POST /sales` `{ clientId, date, dueDate, description, lineItems: [{ productId, quantity, price }] }`
+- `POST /sales/:id/invoice` `{ date, unitIds }` - ombordan chiqaradi, faktura ochadi
+- `POST /sales/:id/payments` `{ amount, date, method: bank|cash|card, note }` - sotuvgacha avans, keyin qarz to'lovi
+- `PUT /sales/:id/delivery` `{ date, address, receiver }`
+- `DELETE /sales/:id` - buyurtmani bekor qilish; sotuv `DELETE /invoices/:id`, to'lov `DELETE /transactions/:id` bilan
+
+To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir marta yoziladi.
+
 ## 🔐 Role-Based Access Control
 
 ### User Roles
@@ -247,7 +260,7 @@ Response: `{ token, user: { id, username, name, role } }`
 | **admin** (Rahbar) | Hammasi: narx, tannarx, foydalanuvchilar, sozlamalar, bekor qilish |
 | **foreman** (Sex ustasi) | Dona ochish, 8 bosqich, retsept, ombor qoldig'i. Narx, tannarx va oylik ko'rinmaydi |
 | **storekeeper** (Omborchi) | Mahsulot, kirim, chiqim, yetkazib beruvchilar |
-| **seller** (Sotuvchi) | Mijoz, faktura, kirim to'lovi, hujjatlar. Xarid narxi, tannarx va xarajatlar ko'rinmaydi |
+| **seller** (Sotuvchi) | Mijoz, buyurtma, sotuv, mijoz to'lovi, yetkazish, hujjatlar. Xarid narxi, tannarx va xarajatlar ko'rinmaydi |
 | **accountant** (Buxgalter) | To'lov, xarajat, ish haqi, hisobotlar, Excel. Mavjud narxni o'zgartira olmaydi |
 | **manager** (eski rol) | Foydalanuvchilar va sozlamalardan tashqari hammasi |
 | **user** (Kirish yo'q) | Hech narsa. Kirishni yopish uchun ham shu rol qo'yiladi |

@@ -103,7 +103,7 @@ const addColumnIfNotExists = (table, columnName, columnDef) => {
 };
 
 const CANCELLABLE_TABLES = ['clients', 'suppliers', 'products', 'transactions', 'invoices',
-    'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents'];
+    'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents', 'sales_orders'];
 
 // Kasr miqdorlarda 0.1 + 0.2 = 0.30000000000000004 kabi qoldiqlarni yo'qotadi
 const roundQty = (n) => Math.round(n * 1e6) / 1e6;
@@ -313,6 +313,23 @@ const initializeDatabase = () => {
             createdAt TEXT NOT NULL
         )`);
 
+        // Mijoz buyurtmasi. Sotilgani alohida belgilanmaydi: unga ishora qilgan kuchdagi faktura bo'lsa - sotilgan
+        db.run(`CREATE TABLE IF NOT EXISTS sales_orders (
+            id TEXT PRIMARY KEY,
+            number TEXT UNIQUE,
+            clientId TEXT NOT NULL,
+            description TEXT,
+            lines TEXT,
+            subtotal REAL,
+            vatRate REAL,
+            vatAmount REAL,
+            total REAL,
+            date TEXT NOT NULL,
+            dueDate TEXT,
+            createdBy TEXT,
+            createdAt TEXT NOT NULL
+        )`);
+
         db.run(`CREATE TABLE IF NOT EXISTS employees (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -413,6 +430,12 @@ const initializeDatabase = () => {
             addColumnIfNotExists(table, 'cancelledBy', 'cancelledBy TEXT');
         });
         addColumnIfNotExists('transactions', 'invoiceId', 'invoiceId TEXT');
+        addColumnIfNotExists('transactions', 'orderId', 'orderId TEXT');
+        addColumnIfNotExists('invoices', 'orderId', 'orderId TEXT');
+        addColumnIfNotExists('invoices', 'deliveredAt', 'deliveredAt TEXT');
+        addColumnIfNotExists('invoices', 'deliveryAddress', 'deliveryAddress TEXT');
+        addColumnIfNotExists('invoices', 'deliveredTo', 'deliveredTo TEXT');
+        addColumnIfNotExists('production_units', 'invoiceId', 'invoiceId TEXT');
         addColumnIfNotExists('users', 'passwordChangedAt', 'passwordChangedAt INTEGER');
         // Tannarx yozuv paytidagi stavkada saqlanadi - keyin oylik yoki tarif o'zgarsa ham o'zgarmaydi
         addColumnIfNotExists('production_stage_log', 'laborCost', 'laborCost REAL');
@@ -445,6 +468,7 @@ const CHART_OF_ACCOUNTS = {
 // (1C'dagi "tezkor provodka shabloni" mantig'iga o'xshash soddalashtirilgan qoida).
 function resolveAccounts(type, category) {
     const cat = (category || '').toLowerCase();
+    if (type === 'payment') return { debitAccount: '5010', creditAccount: '4010' };
     if (type === 'income') {
         if (cat === 'sales' || cat === 'services') return { debitAccount: '4010', creditAccount: '9010' };
         return { debitAccount: '5010', creditAccount: '9010' };
@@ -551,10 +575,14 @@ const ACCESS_RULES = [
     ['POST', /^\/inventory-movements$/, [O, B, M]],
 
     ['GET', /^\/transactions(\/[^/]+)?$/, [S, B, M]],
-    ['POST', /^\/transactions$/, [S, B, M]],
+    ['POST', /^\/transactions$/, [B, M]],
     ['DELETE', /^\/transactions\/[^/]+$/, [B, M]],
     ['GET', /^\/invoices(\/[^/]+)?$/, [S, B, M]],
     ['POST', /^\/invoices$/, [S, B, M]],
+    ['GET POST', /^\/sales$/, [S, B, M]],
+    ['GET', /^\/sales\/[^/]+$/, [S, B, M]],
+    ['POST', /^\/sales\/[^/]+\/(invoice|payments)$/, [S, B, M]],
+    ['PUT', /^\/sales\/[^/]+\/delivery$/, [S, B, M]],
     ['GET', /^\/documents(\/[^/]+)?$/, [S, B, M]],
     ['POST', /^\/documents$/, [S, B, M]],
     ['PUT', /^\/documents\/[^/]+\/status$/, [S, B, M]],
@@ -574,7 +602,7 @@ const ACCESS_RULES = [
     ['DELETE', /^\/payroll\/[^/]+$/, [B, M]],
     ['GET', /^\/statistics$/, [B, M]],
 
-    ['DELETE', /^\/(clients|suppliers|products|invoices|employees|production\/(recipes|orders|units))\/[^/]+$/, [M]],
+    ['DELETE', /^\/(clients|suppliers|products|invoices|sales|employees|production\/(recipes|orders|units))\/[^/]+$/, [M]],
     ['GET', /^\/(activity-log|backup)$/, [M]]
 ];
 
@@ -613,7 +641,7 @@ const userInfo = (user) => ({
 const ACTIVITY_ENTITY_LABELS = {
     clients: 'Mijoz', suppliers: 'Yetkazib beruvchi', products: 'Mahsulot',
     'inventory-movements': 'Ombor harakati', currencies: 'Valyuta', 'exchange-rates': 'Valyuta kursi',
-    transactions: 'Tranzaksiya', invoices: 'Savdo hisob-fakturasi',
+    transactions: 'Tranzaksiya', invoices: 'Savdo hisob-fakturasi', sales: 'Mijoz buyurtmasi',
     'production/recipes': 'Ishlab chiqarish kalkulyatsiyasi (retsept)', 'production/orders': 'Ishlab chiqarish buyurtmasi',
     'production/units': 'Seriyali dona',
     employees: 'Xodim', payroll: 'Ish haqi yozuvi', settings: 'Sozlamalar', 'company-info': "Tashkilot ma'lumotlari",
@@ -630,6 +658,11 @@ function describeActivity(req, resBody) {
 
     if (entityKey === 'documents' && parts[2] === 'status') {
         return `${label} holati "${(req.body && req.body.status) || ''}" ga o'zgartirildi`;
+    }
+
+    if (entityKey === 'sales' && parts[2] && resBody) {
+        const what = { invoice: 'sotildi', delivery: 'yetkazildi', payments: `bo'yicha to'lov olindi: ${req.body.amount}` }[parts[2]];
+        return `Savdo ${resBody.number} ${what}`;
     }
 
     if (entityKey === 'backup') return 'Ma\'lumotlar zaxira nusxadan tiklandi';
@@ -1148,8 +1181,8 @@ app.post('/api/transactions', authenticate, async (req, res) => {
         if (!type || amount === undefined || isNaN(parseFloat(amount))) {
             return res.status(400).json({ error: 'type and amount are required' });
         }
-        if (req.user.role === 'seller' && type !== 'income') {
-            return res.status(403).json({ error: "Sotuvchi faqat mijozdan tushgan to'lovni kirita oladi" });
+        if (!['income', 'expense'].includes(type)) {
+            return res.status(400).json({ error: "Turi income yoki expense bo'lsin. Mijoz to'lovi Savdo bo'limida kiritiladi" });
         }
         const result = await insertTransaction({ date, clientId, supplierId, type, category, description, amount: parseFloat(amount), status, currency, rate });
         res.json(result);
@@ -1175,70 +1208,138 @@ app.get('/api/invoices/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// Creates the invoice, recomputes VAT server-side from settings (never trusts client totals),
-// decrements stock for each line item, and books the matching income transaction.
-app.post('/api/invoices', authenticate, async (req, res) => {
-    try {
-        const { number, date, clientId, description, lineItems, currency } = req.body;
-        if (!Array.isArray(lineItems) || lineItems.length === 0) {
-            return res.status(400).json({ error: 'lineItems must be a non-empty array' });
+// Sotuvga oid yozuvlar navbat bilan bajariladi: ikki sotuvchi bir vaqtda bitta seriya raqamini sotib qo'ymaydi
+// yoki bitta qarzni ikki marta to'latmaydi. (Server bitta jarayonda ishlaydi, shuning uchun xotiradagi navbat yetarli.)
+let salesQueue = Promise.resolve();
+const locked = (handler) => (req, res) => {
+    const run = () => handler(req, res).catch(err => res.status(500).json({ error: err.message }));
+    salesQueue = salesQueue.then(run);
+    return salesQueue;
+};
+
+// HF-2027-0001. Bekor qilingan yozuvning raqami qayta ishlatilmaydi.
+const nextNumber = async (table, prefix, date) => {
+    const base = `${prefix}-${String(date).slice(0, 4)}-`;
+    const { last } = await dbGet(`SELECT MAX(CAST(substr(number, ?) AS INTEGER)) as last FROM ${table} WHERE substr(number, 1, ?) = ?`,
+        [base.length + 1, base.length, base]);
+    return base + String((last || 0) + 1).padStart(4, '0');
+};
+
+// Qatorlarni tekshiradi va summani hisoblaydi. QQS sozlamadan olinadi, mijoz yuborgan jami hisobga olinmaydi.
+const priceLines = async (lineItems) => {
+    if (!Array.isArray(lineItems) || lineItems.length === 0) return { error: 'Kamida bitta mahsulot kiriting' };
+    const products = new Map();
+    const lines = [];
+    for (const item of lineItems) {
+        const quantity = Number(item && item.quantity);
+        const price = item && item.price !== undefined && item.price !== '' ? Number(item.price) : NaN;
+        if (!item || !item.productId || !(quantity > 0) || !(price >= 0) || !Number.isFinite(quantity * price)) {
+            return { error: "Har bir qatorda mahsulot, 0 dan katta miqdor va narx bo'lsin" };
         }
+        const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
+        if (!product) return { error: `Mahsulot topilmadi: ${item.productId}` };
+        products.set(product.id, product);
+        lines.push({ ...item, quantity, price });
+    }
+    const settings = await getSettingsObject();
+    const vatRate = settings.taxRegime === 'soddalashtirilgan' ? 0 : parseFloat(settings.taxVAT) || 0;
+    const subtotal = lines.reduce((sum, l) => sum + l.quantity * l.price, 0);
+    const vatAmount = subtotal * (vatRate / 100);
+    return { lines, products, subtotal, vatRate, vatAmount, total: subtotal + vatAmount };
+};
 
-        let subtotal = 0;
-        let cogsTotal = 0;
-        for (const item of lineItems) {
-            if (!item.productId || !item.quantity || item.quantity <= 0 || item.price === undefined || item.price < 0) {
-                return res.status(400).json({ error: 'Each line item needs productId, quantity > 0 and price >= 0' });
-            }
-            const product = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [item.productId]);
-            if (!product) return res.status(400).json({ error: `Product not found: ${item.productId}` });
-            subtotal += item.quantity * item.price;
-            // Sotilgan mahsulot tannarxi (COGS) — sotish paytidagi joriy o'rtacha o'lchangan tannarxda hisoblanadi
-            cogsTotal += item.quantity * (product.purchasePrice || 0);
+// Sotilgan dona - kuchdagi fakturaga biriktirilgan dona. Faktura bekor qilinsa, dona o'zidan o'zi yana sotuvga chiqadi.
+const UNIT_SOLD = 'EXISTS (SELECT 1 FROM invoices i WHERE i.id = production_units.invoiceId AND i.cancelledAt IS NULL)';
+const availableUnits = (productId) => dbAll(
+    `SELECT id, serial FROM production_units WHERE productId = ? AND status = 'done' AND cancelledAt IS NULL AND NOT ${UNIT_SOLD} ORDER BY serial`,
+    [productId]
+);
+
+// Tanlangan donalarni qatorlarga biriktiradi. Xato bo'lsa matn, bo'lmasa null qaytaradi.
+const assignUnits = async ({ lines, products }, unitIds) => {
+    const wanted = new Set(unitIds);
+    for (const product of products.values()) {
+        const available = await availableUnits(product.id);
+        const chosen = available.filter(u => wanted.delete(u.id));
+        const own = lines.filter(l => l.productId === product.id);
+        const quantity = roundQty(own.reduce((sum, l) => sum + l.quantity, 0));
+        // Zahirada seriya raqamisiz (sotib olingan, eski) dona ham bo'lishi mumkin - faqat ulardan ortig'iga raqam shart
+        const required = Math.min(quantity, roundQty(quantity - Math.max(0, (product.stock || 0) - available.length)));
+        if (chosen.length > quantity) return `"${product.name}": ${quantity} dona sotilmoqda, ${chosen.length} ta seriya raqami tanlangan`;
+        if (available.length > 0 && quantity <= (product.stock || 0) && chosen.length < required) {
+            return `"${product.name}": kamida ${Math.ceil(required)} ta seriya raqamini tanlang`;
         }
+        for (const line of own) {
+            const part = chosen.splice(0, Math.floor(line.quantity));
+            delete line.unitIds;
+            delete line.serials;
+            if (part.length) Object.assign(line, { unitIds: part.map(u => u.id), serials: part.map(u => u.serial) });
+        }
+        if (chosen.length) return `"${product.name}": seriya raqamli dona butun miqdorda sotiladi`;
+    }
+    return wanted.size ? "Tanlangan seriya raqami sotuvda yo'q: sotilgan, sinovdan o'tmagan yoki boshqa mahsulotniki" : null;
+};
 
-        const settings = await getSettingsObject();
-        const isSimplified = settings.taxRegime === 'soddalashtirilgan';
-        const vatRate = isSimplified ? 0 : parseFloat(settings.taxVAT) || 0;
-        const vatAmount = subtotal * (vatRate / 100);
-        const total = subtotal + vatAmount;
+// Faqat locked() ichidan chaqiriladi
+const createInvoice = async ({ number, date, clientId, description, lineItems, currency, orderId, unitIds }) => {
+    const priced = await priceLines(lineItems);
+    if (priced.error) return priced;
+    const { lines, products, subtotal, vatRate, vatAmount, total } = priced;
+    if (unitIds !== undefined && !Array.isArray(unitIds)) return { error: "unitIds ro'yxat bo'lsin" };
+    const unitError = await assignUnits(priced, unitIds || []);
+    if (unitError) return { error: unitError };
 
-        const id = randomUUID();
-        const createdAt = new Date().toISOString();
-        const invoiceNumber = number || `INV-${Date.now()}`;
+    // Sotilgan mahsulot tannarxi (COGS) - sotish paytidagi joriy o'rtacha tannarxda
+    const cogsTotal = lines.reduce((sum, l) => sum + l.quantity * (products.get(l.productId).purchasePrice || 0), 0);
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const usedDate = date || createdAt;
+    const invoiceNumber = number || await nextNumber('invoices', 'HF', usedDate);
+    if (await dbGet('SELECT id FROM invoices WHERE number = ?', [invoiceNumber])) return { error: `${invoiceNumber} raqamli faktura bor` };
 
-        const shortage = await takeStock(lineItems);
-        if (shortage) return res.status(400).json({ error: shortage });
+    const shortage = await takeStock(lines);
+    if (shortage) return { error: shortage };
 
-        await dbRun(
-            `INSERT INTO invoices (id, number, clientId, description, lines, subtotal, vatRate, vatAmount, total, date, status, createdAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, invoiceNumber, clientId || '', description || '', JSON.stringify(lineItems), subtotal, vatRate, vatAmount, total, date || createdAt, 'Yaratildi', createdAt]
-        ).catch(async (err) => { await returnStock(lineItems); throw err; });
+    await dbRun(
+        `INSERT INTO invoices (id, number, clientId, description, lines, subtotal, vatRate, vatAmount, total, date, status, orderId, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, invoiceNumber, clientId || '', description || '', JSON.stringify(lines), subtotal, vatRate, vatAmount, total, usedDate, 'Yaratildi', orderId || '', createdAt]
+    ).catch(async (err) => { await returnStock(lines); throw err; });
+    for (const unitId of lines.flatMap(l => l.unitIds || [])) {
+        await dbRun('UPDATE production_units SET invoiceId = ? WHERE id = ?', [id, unitId]);
+    }
 
-        const transaction = await insertTransaction({
-            date: date || createdAt, clientId, invoiceId: id, type: 'income', category: 'sales',
-            description: `Invoice ${invoiceNumber}: ${description || ''}`, amount: total, currency
+    const transaction = await insertTransaction({
+        date: usedDate, clientId, invoiceId: id, type: 'income', category: 'sales',
+        description: `Invoice ${invoiceNumber}: ${description || ''}`, amount: total, currency
+    });
+
+    // Daromad bilan bir vaqtda sotilgan mahsulot tannarxini (COGS) ham xarajat sifatida bosh kitobga yozamiz —
+    // 1C andazasida realizatsiya bitta hujjatda ikkita provodkani (daromad + tannarx) hosil qiladi.
+    let cogsTransaction = null;
+    if (cogsTotal > 0) {
+        cogsTransaction = await insertTransaction({
+            date: usedDate, invoiceId: id, type: 'expense', category: 'cogs',
+            description: `Sotilgan mahsulot tannarxi (COGS): ${invoiceNumber}`, amount: cogsTotal
         });
+    }
+    return { invoice: { id, number: invoiceNumber, clientId, description, lineItems: lines, subtotal, vatRate, vatAmount, total, date: usedDate, status: 'Yaratildi', orderId: orderId || '', createdAt, transaction, cogsTransaction } };
+};
 
-        // Daromad bilan bir vaqtda sotilgan mahsulot tannarxini (COGS) ham xarajat sifatida bosh kitobga yozamiz —
-        // 1C andazasida realizatsiya bitta hujjatda ikkita provodkani (daromad + tannarx) hosil qiladi.
-        let cogsTransaction = null;
-        if (cogsTotal > 0) {
-            cogsTransaction = await insertTransaction({
-                date: date || createdAt, invoiceId: id, type: 'expense', category: 'cogs',
-                description: `Sotilgan mahsulot tannarxi (COGS): ${invoiceNumber}`, amount: cogsTotal
-            });
-        }
+app.post('/api/invoices', authenticate, locked(async (req, res) => {
+    // Buyurtma bo'yicha sotuv faqat /api/sales/:id/invoice orqali: u yerda takroriy sotuv tekshiriladi
+    const { orderId, ...body } = req.body;
+    const result = await createInvoice(body);
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json(result.invoice);
+}));
 
-        res.json({ id, number: invoiceNumber, clientId, description, lineItems, subtotal, vatRate, vatAmount, total, date, status: 'Yaratildi', createdAt, transaction, cogsTransaction });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-});
-
-app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), locked(async (req, res) => {
     try {
         const invoice = await dbGet('SELECT * FROM invoices WHERE id = ?', [req.params.id]);
         if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+        const payment = await dbGet("SELECT id FROM transactions WHERE invoiceId = ? AND type = 'payment' AND cancelledAt IS NULL", [invoice.id]);
+        if (payment) return res.status(400).json({ error: "Avval bu sotuv bo'yicha to'lovlarni bekor qiling" });
         if (await cancelRecord('invoices', invoice.id, req.user) === 'cancelled') {
             await returnStock(JSON.parse(invoice.lines || '[]'));
             // invoiceId ustunidan oldin yaratilgan fakturalar provodkasi tavsifdagi raqam bo'yicha topiladi
@@ -1253,7 +1354,148 @@ app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), a
         }
         res.json({ message: 'Invoice cancelled, stock and transactions reverted' });
     } catch (err) { res.status(500).json({ error: err.message }); }
+}));
+
+// ==================== SAVDO: buyurtma -> sotuv -> to'lov -> yetkazish ====================
+// Bitta "savdo" - buyurtma va uning fakturasi, yoki buyurtmasiz ochilgan faktura.
+
+const CLIENT_PAYMENT_METHODS = { bank: "Bank o'tkazmasi", cash: 'Naqd', card: 'Karta' };
+const roundMoney = (n) => Math.round(n * 100) / 100;
+
+const listSales = async () => {
+    const [orders, invoices, payments, incomes, clients, products] = await Promise.all([
+        dbAll('SELECT * FROM sales_orders WHERE cancelledAt IS NULL'),
+        dbAll('SELECT * FROM invoices WHERE cancelledAt IS NULL'),
+        dbAll("SELECT * FROM transactions WHERE type = 'payment' AND cancelledAt IS NULL ORDER BY date, createdAt"),
+        dbAll("SELECT invoiceId, currency, rate FROM transactions WHERE type = 'income' AND COALESCE(invoiceId, '') != '' AND cancelledAt IS NULL"),
+        dbAll('SELECT id, name FROM clients'),
+        dbAll('SELECT id, name, unit FROM products')
+    ]);
+    const clientNames = new Map(clients.map(c => [c.id, c.name]));
+    const productsById = new Map(products.map(p => [p.id, p]));
+    const incomeByInvoice = new Map(incomes.map(t => [t.invoiceId, t]));
+    const orderIds = new Set(orders.map(o => o.id));
+    const invoiceByOrder = new Map(invoices.filter(i => orderIds.has(i.orderId)).map(i => [i.orderId, i]));
+
+    const view = (order, invoice) => {
+        const base = invoice || order;
+        const own = payments.filter(p => (invoice && p.invoiceId === invoice.id) || (order && p.orderId === order.id));
+        const paid = roundMoney(own.reduce((sum, p) => sum + p.amount, 0));
+        const total = roundMoney(base.total || 0);
+        const income = (invoice && incomeByInvoice.get(invoice.id)) || {};
+        return {
+            id: (order || invoice).id, number: (order || invoice).number, orderId: order ? order.id : null,
+            clientId: base.clientId, clientName: clientNames.get(base.clientId) || '',
+            date: (order || invoice).date, dueDate: order ? order.dueDate : '', description: (order || invoice).description,
+            status: !invoice ? 'open' : (invoice.deliveredAt ? 'delivered' : 'sold'),
+            lineItems: JSON.parse(base.lines || '[]').map(l => ({
+                ...l, productName: (productsById.get(l.productId) || {}).name || "Noma'lum", unit: (productsById.get(l.productId) || {}).unit || ''
+            })),
+            subtotal: base.subtotal, vatRate: base.vatRate, vatAmount: base.vatAmount, total, paid, remaining: roundMoney(total - paid),
+            currency: income.currency || BASE_CURRENCY, rate: income.rate || 1,
+            invoice: invoice ? {
+                id: invoice.id, number: invoice.number, date: invoice.date,
+                deliveredAt: invoice.deliveredAt || '', deliveryAddress: invoice.deliveryAddress || '', deliveredTo: invoice.deliveredTo || ''
+            } : null,
+            payments: own.map(p => ({ id: p.id, date: p.date, amount: p.amount, description: p.description }))
+        };
+    };
+    return [
+        ...orders.map(o => view(o, invoiceByOrder.get(o.id))),
+        ...invoices.filter(i => !orderIds.has(i.orderId)).map(i => view(null, i))
+    ].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.number).localeCompare(String(a.number)));
+};
+
+const findSale = async (id) => (await listSales()).find(s => s.id === id);
+const sendSale = async (res, id) => res.json(await findSale(id));
+
+app.get('/api/sales', authenticate, async (req, res) => {
+    try { res.json(await listSales()); }
+    catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// Ochiq buyurtmada sotish mumkin bo'lgan seriya raqamlari ham qaytadi
+app.get('/api/sales/:id', authenticate, async (req, res) => {
+    try {
+        const sale = await findSale(req.params.id);
+        if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+        sale.availableUnits = {};
+        if (sale.status === 'open') {
+            for (const { productId } of sale.lineItems) sale.availableUnits[productId] = await availableUnits(productId);
+        }
+        res.json(sale);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.post('/api/sales', authenticate, locked(async (req, res) => {
+    const { clientId, date, dueDate, description, lineItems } = req.body;
+    const client = clientId && await dbGet('SELECT id FROM clients WHERE id = ? AND cancelledAt IS NULL', [clientId]);
+    if (!client) return res.status(400).json({ error: 'Mijozni tanlang' });
+    const priced = await priceLines(lineItems);
+    if (priced.error) return res.status(400).json({ error: priced.error });
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const lines = priced.lines.map(({ productId, quantity, price }) => ({ productId, quantity, price }));
+    await dbRun(
+        `INSERT INTO sales_orders (id, number, clientId, description, lines, subtotal, vatRate, vatAmount, total, date, dueDate, createdBy, createdAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, await nextNumber('sales_orders', 'BYU', date || createdAt), clientId, description || '', JSON.stringify(lines), priced.subtotal,
+            priced.vatRate, priced.vatAmount, priced.total, date || createdAt, dueDate || '', req.user.username, createdAt]
+    );
+    await sendSale(res, id);
+}));
+
+// Sotish: ombordan chiqim, faktura, daromad va tannarx provodkalari. Buyurtmadagi avans fakturaga o'tadi.
+app.post('/api/sales/:id/invoice', authenticate, locked(async (req, res) => {
+    const sale = await findSale(req.params.id);
+    if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+    if (sale.status !== 'open') return res.status(400).json({ error: `${sale.number} allaqachon sotilgan` });
+    const result = await createInvoice({
+        date: req.body.date, unitIds: req.body.unitIds, orderId: sale.orderId, clientId: sale.clientId,
+        description: `Buyurtma ${sale.number}`, lineItems: sale.lineItems.map(({ productId, quantity, price }) => ({ productId, quantity, price }))
+    });
+    if (result.error) return res.status(400).json({ error: result.error });
+    await sendSale(res, sale.id);
+}));
+
+// Mijoz to'lovi pul harakati, daromad emas (daromad sotishda yoziladi): Dt 5010 Kt 4010
+app.post('/api/sales/:id/payments', authenticate, locked(async (req, res) => {
+    const sale = await findSale(req.params.id);
+    if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+    const amount = roundMoney(Number(req.body.amount));
+    const { date, note } = req.body;
+    const method = req.body.method || 'bank';
+    if (!(amount > 0)) return res.status(400).json({ error: "To'lov summasini kiriting" });
+    if (!Object.hasOwn(CLIENT_PAYMENT_METHODS, method)) return res.status(400).json({ error: "To'lov usuli noto'g'ri" });
+    if (amount > sale.remaining) return res.status(400).json({ error: `To'lov qoldiqdan ko'p: qoldiq ${sale.remaining}` });
+    const payment = await insertTransaction({
+        date, clientId: sale.clientId, invoiceId: sale.invoice ? sale.invoice.id : '', type: 'payment', category: 'client_payment',
+        description: `${sale.number}: ${sale.invoice ? "to'lov" : 'avans'}, ${CLIENT_PAYMENT_METHODS[method]}${note ? `. ${note}` : ''}`,
+        amount, currency: sale.currency, rate: sale.rate
+    });
+    // Sotuvdan keyingi to'lov fakturaga, avans buyurtmaga bog'lanadi
+    if (!sale.invoice) await dbRun('UPDATE transactions SET orderId = ? WHERE id = ?', [sale.orderId, payment.id]);
+    await sendSale(res, sale.id);
+}));
+
+app.put('/api/sales/:id/delivery', authenticate, locked(async (req, res) => {
+    const sale = await findSale(req.params.id);
+    if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+    if (!sale.invoice) return res.status(400).json({ error: 'Avval sotuvni rasmiylashtiring' });
+    const { date, address, receiver } = req.body;
+    await dbRun('UPDATE invoices SET deliveredAt = ?, deliveryAddress = ?, deliveredTo = ? WHERE id = ?',
+        [date || new Date().toISOString(), address || '', receiver || '', sale.invoice.id]);
+    await sendSale(res, sale.id);
+}));
+
+app.delete('/api/sales/:id', authenticate, requireRole('manager', 'admin'), locked(async (req, res) => {
+    const sale = await findSale(req.params.id);
+    if (!sale || !sale.orderId) return res.status(404).json({ error: 'Buyurtma topilmadi' });
+    if (sale.invoice) return res.status(400).json({ error: 'Avval sotuvni bekor qiling' });
+    if (sale.payments.length) return res.status(400).json({ error: "Avval buyurtma bo'yicha avansni bekor qiling" });
+    await cancelRecord('sales_orders', sale.orderId, req.user);
+    res.json({ message: 'Order cancelled', number: sale.number });
+}));
 
 // ==================== PRODUCTION RECIPES (BOM) ====================
 
@@ -1346,10 +1588,12 @@ app.post('/api/production/orders', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'admin'), async (req, res) => {
+app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'admin'), locked(async (req, res) => {
     try {
         const order = await dbGet('SELECT * FROM production_orders WHERE id = ?', [req.params.id]);
         if (!order) return res.status(404).json({ error: 'Order not found' });
+        const sold = await dbGet(`SELECT serial FROM production_units WHERE orderId = ? AND ${UNIT_SOLD}`, [order.id]);
+        if (sold) return res.status(400).json({ error: `Bekor qilib bo'lmaydi: ${sold.serial} sotilgan` });
         const finished = await dbGet('SELECT * FROM products WHERE id = ? AND cancelledAt IS NULL', [order.finishedProductId]);
 
         if (await cancelRecord('production_orders', order.id, req.user) === 'cancelled') {
@@ -1371,7 +1615,7 @@ app.delete('/api/production/orders/:id', authenticate, requireRole('manager', 'a
         }
         res.json({ message: 'Production order cancelled, stock reverted' });
     } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}));
 
 // ==================== PRODUCTION UNITS (seriya raqami va 8 bosqich) ====================
 // Dona ochilganda materiallar ombordan olinadi, tayyor mahsulot qoldig'iga faqat oxirgi bosqich (sinov)
@@ -1455,7 +1699,7 @@ app.get('/api/production/stages', authenticate, (req, res) => res.json(PRODUCTIO
 
 app.get('/api/production/units', authenticate, async (req, res) => {
     try {
-        const rows = await dbAll(`SELECT * FROM production_units ${activeOnly(req)} ORDER BY createdAt DESC, serial DESC`);
+        const rows = await dbAll(`SELECT *, ${UNIT_SOLD} as sold FROM production_units ${activeOnly(req)} ORDER BY createdAt DESC, serial DESC`);
         res.json(rows.map(formatUnit));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -1848,14 +2092,14 @@ app.get('/api/activity-log', authenticate, async (req, res) => {
 
 // Fayldagi nom -> jadval. Eski (2026-12 gacha) zaxira fayllari ham shu nomlarni ishlatadi.
 const BACKUP_TABLES = {
-    clients: 'clients', suppliers: 'suppliers', products: 'products', employees: 'employees',
+    clients: 'clients', suppliers: 'suppliers', products: 'products', employees: 'employees', salesOrders: 'sales_orders',
     transactions: 'transactions', invoices: 'invoices', payrollRecords: 'payroll_records',
     productionRecipes: 'production_recipes', productionOrders: 'production_orders',
     productionUnits: 'production_units', productionStageLog: 'production_stage_log',
     inventoryMovements: 'inventory_movements', documents: 'documents',
     currencies: 'currencies', exchangeRates: 'exchange_rates'
 };
-const UNIQUE_COLUMNS = { invoices: 'number', production_units: 'serial' };
+const UNIQUE_COLUMNS = { invoices: 'number', sales_orders: 'number', production_units: 'serial' };
 
 app.get('/api/backup', authenticate, async (req, res) => {
     try {

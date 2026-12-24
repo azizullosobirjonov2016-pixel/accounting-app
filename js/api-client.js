@@ -124,6 +124,16 @@ class APIClient {
     addInvoice(invoice) { return this.request('POST', '/invoices', invoice); }
     deleteInvoice(id) { return this.request('DELETE', `/invoices/${id}`); }
 
+    // ==================== SAVDO (buyurtma, sotuv, to'lov, yetkazish) ====================
+
+    getSales() { return this.request('GET', '/sales'); }
+    getSaleById(id) { return this.request('GET', `/sales/${id}`); }
+    addSale(sale) { return this.request('POST', '/sales', sale); }
+    invoiceSale(id, data) { return this.request('POST', `/sales/${id}/invoice`, data); }
+    addSalePayment(id, payment) { return this.request('POST', `/sales/${id}/payments`, payment); }
+    deliverSale(id, data) { return this.request('PUT', `/sales/${id}/delivery`, data); }
+    deleteSale(id) { return this.request('DELETE', `/sales/${id}`); }
+
     // ==================== PRODUCTION RECIPES (BOM) ====================
 
     getProductionRecipes() { return this.request('GET', '/production/recipes'); }

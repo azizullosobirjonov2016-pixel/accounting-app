@@ -3,7 +3,7 @@ require('dotenv').config();
 const db = new sqlite3.Database(process.env.DB_PATH || './accounting.db');
 
 const currencies = [
-  { code: 'UZS', name: 'Uzbekistani Som', symbol: 'so\'' },
+  { code: 'UZS', name: 'Uzbekistani Som', symbol: 'so\'m' },
   { code: 'USD', name: 'US Dollar', symbol: '$' },
   { code: 'EUR', name: 'Euro', symbol: '€' },
   { code: 'RUB', name: 'Russian Ruble', symbol: '₽' }

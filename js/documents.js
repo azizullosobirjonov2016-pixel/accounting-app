@@ -199,7 +199,7 @@ class DocumentManager {
     }
 
     buildInvoiceFaktura(data) {
-        const { company, client, date, number, items, currency, vatRate } = data;
+        const { company, client, date, number, items, currency, vatRate, totals } = data;
         return `
             <div class="doc-header">
                 <div class="doc-title">ELEKTRON HISOB-FAKTURA</div>
@@ -210,8 +210,9 @@ class DocumentManager {
                 ${this.clientBlock(client, 'Xaridor')}
             </div>
             ${this.lineItemsTable(items, currency)}
-            <p><strong>Summasi so'z bilan:</strong> ${this.amountInWords(this.sumItems(items))}</p>
-            <p>QQS stavkasi: ${vatRate || 0}%</p>
+            <p>QQS stavkasi: ${this.esc(vatRate || 0)}%${totals ? `, summasi: ${this.fmt(totals.vatAmount)} ${this.esc(currency) || "so'm"}` : ''}</p>
+            ${totals ? `<p><strong>QQS bilan jami: ${this.fmt(totals.total)} ${this.esc(currency) || "so'm"}</strong></p>` : ''}
+            <p><strong>Summasi so'z bilan:</strong> ${this.amountInWords(totals ? totals.total : this.sumItems(items))}</p>
             ${this.signatureBlock(company)}
         `;
     }

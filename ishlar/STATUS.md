@@ -213,7 +213,6 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Material dona ochilganda ombordan olinadi; tayyor mahsulot faqat 8-bosqich (sinov) yopilganda omborga kiradi
 - Seriya raqami `DR-YYYY-NNNN`, prefiks `serialPrefix` sozlamasida
 - Faktura va buyurtmada bir mahsulot bir necha qatorda bo'lsa, qoldiq jamlab tekshiriladi
-- Hali yo'q: sotuvda seriya raqamini tanlash
 
 ## 🔄 2026-12-23: zaxira nusxa va haqiqiy tannarx
 
@@ -238,6 +237,14 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Narx, tannarx va oylik ruxsati yo'q rolga serverdan umuman yuborilmaydi
 - Sozlamalar → Foydalanuvchilar: qo'shish, rol, yangi parol. Har kim o'z parolini yuqoridagi "Parol" tugmasidan almashtiradi
 - Eski `user` rolidagilar endi hech narsa ko'rmaydi: rahbar ularga rol berishi kerak
+
+## 🛒 2026-12-24: savdo
+
+- "Savdo" bo'limi: buyurtma, avans, seriya raqamini tanlab sotish, to'lov, qarz, yetkazish. API: `SERVER_README.md`
+- Mijoz to'lovi alohida tur (`payment`), daromadga qo'shilmaydi. Sotuvchi "Tranzaksiyalar"ga kirmaydi, to'lovni savdo oynasida yozadi
+- Seriya raqamli dona ikki marta sotilmaydi; sotilgan donaning ishlab chiqarish buyurtmasi bekor bo'lmaydi
+- To'lovi bor sotuv bekor bo'lmaydi: avval to'lov bekor qilinadi. Sotuv bekor bo'lsa buyurtma qayta ochiladi, avans joyida qoladi
+- Hali yo'q: buyurtma ochilganda materialni band qilish va xarid ro'yxati; bank ko'chirmasidagi kirimni savdo to'loviga bog'lash (hozir ikki marta kiritish mumkin)
 
 ## 📞 Support
 

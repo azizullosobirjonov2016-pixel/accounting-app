@@ -59,6 +59,7 @@
             <div class="header-nav">
                 <button class="nav-btn active" data-tab="dashboard">Bosh Sahifa</button>
                 <button class="nav-btn" data-tab="inventory">Ombor</button>
+                <button class="nav-btn" data-tab="orders">🛒 Savdo</button>
                 <button class="nav-btn" data-tab="clients">Mijozlar</button>
                 <button class="nav-btn" data-tab="suppliers">Yetkazib Beruvchilar</button>
                 <button class="nav-btn" data-tab="transactions">Tranzaksiyalar</button>
@@ -486,6 +487,129 @@
             </div>
         </div>
 
+        <!-- SAVDO TAB -->
+        <div class="tab-content" id="orders">
+            <h2>🛒 Savdo</h2>
+
+            <div class="dashboard-grid">
+                <div class="stat-card"><h3>Ochiq buyurtmalar</h3><p class="stat-value" id="salesOpenCount">0</p><span class="stat-unit">ta</span></div>
+                <div class="stat-card"><h3>Mijozlar qarzi</h3><p class="stat-value" id="salesDebt">0</p><span class="stat-unit">so'm</span></div>
+                <div class="stat-card"><h3>Yetkazilmagan</h3><p class="stat-value" id="salesUndelivered">0</p><span class="stat-unit">ta</span></div>
+            </div>
+
+            <form id="orderForm" class="form-section">
+                <h3>Yangi buyurtma</h3>
+                <div class="form-grid">
+                    <div>
+                        <label for="orderClient">Mijoz:</label>
+                        <select id="orderClient" required></select>
+                    </div>
+                    <div>
+                        <label for="orderDate">Sana:</label>
+                        <input type="date" id="orderDate" required>
+                    </div>
+                    <div>
+                        <label for="orderDueDate">Tayyor bo'lish muddati:</label>
+                        <input type="date" id="orderDueDate">
+                    </div>
+                    <div>
+                        <label for="orderDescription">Izoh:</label>
+                        <input type="text" id="orderDescription">
+                    </div>
+                </div>
+                <div id="orderRows"></div>
+                <p>Jami: <strong id="orderTotal"></strong></p>
+                <button type="button" class="btn btn-secondary" id="addOrderRowBtn">Mahsulot qo'shish</button>
+                <button type="submit" class="btn btn-primary" id="orderSubmitBtn">Buyurtma ochish</button>
+            </form>
+
+            <div class="filters">
+                <input type="text" id="saleSearch" placeholder="Raqam, mijoz yoki seriya raqami...">
+                <select id="saleFilter">
+                    <option value="">Hammasi</option>
+                    <option value="open">Ochiq buyurtmalar</option>
+                    <option value="sold">Yetkazilmagan</option>
+                    <option value="debt">Qarzi bor</option>
+                    <option value="delivered">Yetkazilgan</option>
+                </select>
+            </div>
+            <table class="transactions-table">
+                <thead><tr><th>Raqam</th><th>Mijoz</th><th>Sana</th><th>Jami</th><th>To'langan</th><th>Qoldiq</th><th>Holati</th><th>Amallar</th></tr></thead>
+                <tbody id="salesTableBody"></tbody>
+            </table>
+
+            <div id="saleModal" class="modal">
+                <div class="modal-content" style="max-width: 820px;">
+                    <span class="close">&times;</span>
+                    <h3 id="saleModalTitle"></h3>
+                    <div id="saleInfo"></div>
+
+                    <form id="saleInvoiceForm">
+                        <h4>Sotish</h4>
+                        <div id="saleUnits"></div>
+                        <div class="form-grid">
+                            <div>
+                                <label for="saleInvoiceDate">Sotuv sanasi:</label>
+                                <input type="date" id="saleInvoiceDate" required>
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="saleInvoiceBtn">Sotish (faktura)</button>
+                    </form>
+
+                    <form id="saleDeliveryForm">
+                        <h4>Yetkazish</h4>
+                        <div class="form-grid">
+                            <div>
+                                <label for="saleDeliveryDate">Sana:</label>
+                                <input type="date" id="saleDeliveryDate" required>
+                            </div>
+                            <div>
+                                <label for="saleDeliveryAddress">Manzil:</label>
+                                <input type="text" id="saleDeliveryAddress">
+                            </div>
+                            <div>
+                                <label for="saleDeliveryReceiver">Kim qabul qildi:</label>
+                                <input type="text" id="saleDeliveryReceiver">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="saleDeliveryBtn">Yetkazildi</button>
+                    </form>
+
+                    <h4>To'lovlar</h4>
+                    <table class="transactions-table">
+                        <thead><tr><th>Sana</th><th>Summa</th><th>Tavsif</th><th>Amallar</th></tr></thead>
+                        <tbody id="salePayments"></tbody>
+                    </table>
+                    <form id="salePaymentForm">
+                        <div class="form-grid">
+                            <div>
+                                <label for="salePaymentAmount">Summa:</label>
+                                <input type="number" id="salePaymentAmount" min="0" step="any" required>
+                            </div>
+                            <div>
+                                <label for="salePaymentDate">Sana:</label>
+                                <input type="date" id="salePaymentDate" required>
+                            </div>
+                            <div>
+                                <label for="salePaymentMethod">Usuli:</label>
+                                <select id="salePaymentMethod">
+                                    <option value="bank">Bank o'tkazmasi</option>
+                                    <option value="cash">Naqd</option>
+                                    <option value="card">Karta</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="salePaymentNote">Izoh:</label>
+                                <input type="text" id="salePaymentNote">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="salePaymentBtn">To'lovni yozish</button>
+                    </form>
+                    <button type="button" class="btn btn-danger" id="saleCancelBtn" style="margin-top: 1rem;"></button>
+                </div>
+            </div>
+        </div>
+
         <!-- TRANSACTIONS TAB -->
         <div class="tab-content" id="transactions">
             <h2>💰 Tranzaksiyalar</h2>
@@ -571,6 +695,7 @@
                         <option value="">Hammasini ko'rsatish</option>
                         <option value="income">Faqat daromad</option>
                         <option value="expense">Faqat chiqim</option>
+                        <option value="payment">Faqat mijoz to'lovi</option>
                     </select>
                     <button class="btn btn-secondary" id="applyFilter">Filtrlash</button>
                     <button class="btn btn-outline" id="clearFilter">Tozalash</button>
