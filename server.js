@@ -60,6 +60,7 @@ if (process.env.CORS_ORIGIN) app.use(cors({ origin: process.env.CORS_ORIGIN.spli
 // Zaxira fayli katta bo'ladi (hujjat matnlari) - faqat shu manzilga va faqat admin uchun katta limit
 app.use('/api/backup/restore', (req, res, next) => authenticate(req, res, next),
     (req, res, next) => requireRole('admin')(req, res, next), bodyParser.json({ limit: '100mb' }));
+app.use('/api/bank-import', (req, res, next) => authenticate(req, res, next), bodyParser.json({ limit: '5mb' }));
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
@@ -455,6 +456,8 @@ const initializeDatabase = () => {
         });
         addColumnIfNotExists('transactions', 'invoiceId', 'invoiceId TEXT');
         addColumnIfNotExists('transactions', 'orderId', 'orderId TEXT');
+        // Bank ko'chirmasidagi qator belgisi: o'sha qator qayta yuklansa, ikkinchi marta yozilmaydi
+        addColumnIfNotExists('transactions', 'bankRef', 'bankRef TEXT');
         addColumnIfNotExists('invoices', 'orderId', 'orderId TEXT');
         addColumnIfNotExists('invoices', 'deliveredAt', 'deliveredAt TEXT');
         addColumnIfNotExists('invoices', 'deliveryAddress', 'deliveryAddress TEXT');
@@ -627,6 +630,8 @@ const ACCESS_RULES = [
     ['GET', /^\/sales\/[^/]+$/, [S, B, M]],
     ['POST', /^\/sales\/[^/]+\/(invoice|payments)$/, [S, B, M]],
     ['PUT', /^\/sales\/[^/]+\/delivery$/, [S, B, M]],
+    ['POST', /^\/sales\/[^/]+\/link-payment$/, [B, M]],
+    ['POST', /^\/bank-import(\/match)?$/, [B, M]],
     ['GET', /^\/documents(\/[^/]+)?$/, [S, B, M]],
     ['POST', /^\/documents$/, [S, B, M]],
     ['PUT', /^\/documents\/[^/]+\/status$/, [S, B, M]],
@@ -710,11 +715,16 @@ function describeActivity(req, resBody) {
     }
 
     if (entityKey === 'sales' && parts[2] && resBody) {
-        const what = { invoice: 'sotildi', delivery: 'yetkazildi', payments: `bo'yicha to'lov olindi: ${req.body.amount}` }[parts[2]];
+        const what = { invoice: 'sotildi', delivery: 'yetkazildi', payments: `bo'yicha to'lov olindi: ${req.body.amount}`,
+            'link-payment': "ga avvalgi tushum bog'landi" }[parts[2]];
         return `Savdo ${resBody.number} ${what}`;
     }
 
     if (entityKey === 'warranty' && parts[2] === 'close' && resBody) return `${label} ${resBody.number} yopildi (${resBody.serial})`;
+
+    if (entityKey === 'bank-import' && resBody) {
+        return `Bank ko'chirmasi yuklandi: savdoga ${resBody.sales}, avans ${resBody.advance}, avval yozilgani ${resBody.matched}, boshqa ${resBody.other}, takror ${resBody.duplicates}`;
+    }
 
     if (entityKey === 'backup') return 'Ma\'lumotlar zaxira nusxadan tiklandi';
 
@@ -739,7 +749,7 @@ app.use((req, res, next) => {
     const originalJson = res.json.bind(res);
     res.json = (body) => {
         if (['POST', 'PUT', 'DELETE'].includes(req.method) && req.path.startsWith('/api/')
-            && !req.path.startsWith('/api/auth/') && req.path !== '/api/activity-log' && res.statusCode < 400) {
+            && !req.path.startsWith('/api/auth/') && !['/api/activity-log', '/api/bank-import/match'].includes(req.path) && res.statusCode < 400) {
             const description = describeActivity(req, body);
             const user = req.user || {};
             dbRun(
@@ -1345,7 +1355,7 @@ app.get('/api/transactions/:id', authenticate, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, rateDate, debitAccount, creditAccount }) => {
+const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, rateDate, debitAccount, creditAccount, orderId, bankRef }) => {
     const usedCurrency = currency || BASE_CURRENCY;
     const createdAt = new Date().toISOString();
     let appliedRate = 1;
@@ -1372,9 +1382,9 @@ const insertTransaction = async ({ date, clientId, supplierId, payrollRecordId, 
     const id = randomUUID();
     const amountBase = amount * appliedRate;
     await dbRun(
-        `INSERT INTO transactions (id, date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, amount_base, rate_date, debitAccount, creditAccount, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, date || createdAt, clientId || '', supplierId || '', payrollRecordId || '', invoiceId || '', type, category || '', description || '', amount, status || 'completed', usedCurrency, appliedRate, amountBase, appliedRateDate, finalDebitAccount, finalCreditAccount, createdAt]
+        `INSERT INTO transactions (id, date, clientId, supplierId, payrollRecordId, invoiceId, type, category, description, amount, status, currency, rate, amount_base, rate_date, debitAccount, creditAccount, createdAt, orderId, bankRef)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, date || createdAt, clientId || '', supplierId || '', payrollRecordId || '', invoiceId || '', type, category || '', description || '', amount, status || 'completed', usedCurrency, appliedRate, amountBase, appliedRateDate, finalDebitAccount, finalCreditAccount, createdAt, orderId || '', bankRef || '']
     );
     return { id, date, clientId, supplierId, payrollRecordId, type, category, description, amount, status, currency: usedCurrency, rate: appliedRate, amount_base: amountBase, rate_date: appliedRateDate, debitAccount: finalDebitAccount, creditAccount: finalCreditAccount, createdAt };
 };
@@ -1605,6 +1615,9 @@ const listSales = async () => {
     ].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.number).localeCompare(String(a.number)));
 };
 
+const UNLINKED_RECEIPT = `type IN ('income', 'payment') AND cancelledAt IS NULL AND COALESCE(invoiceId, '') = '' AND COALESCE(orderId, '') = ''
+    AND COALESCE(currency, '${BASE_CURRENCY}') = '${BASE_CURRENCY}' AND amount > 0`;
+
 const findSale = async (id) => (await listSales()).find(s => s.id === id);
 const sendSale = async (res, id) => res.json(await findSale(id));
 
@@ -1618,6 +1631,11 @@ app.get('/api/sales/:id', authenticate, async (req, res) => {
     try {
         const sale = await findSale(req.params.id);
         if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+        // Mijozning hech qaysi savdoga bog'lanmagan tushumlari (avans yoki bankdan "daromad" bo'lib kirganlari)
+        sale.unlinked = sale.remaining > 0 && sale.clientId && sale.currency === BASE_CURRENCY && canAccess(req.user.role, 'POST', `/sales/${sale.id}/link-payment`)
+            ? (await dbAll(`SELECT * FROM transactions WHERE clientId = ? AND ${UNLINKED_RECEIPT} ORDER BY date`, [sale.clientId]))
+                .map(t => ({ id: t.id, date: t.date, amount: t.amount, type: t.type, description: t.description }))
+            : [];
         sale.availableUnits = {};
         if (sale.status === 'open') {
             for (const { productId } of sale.lineItems) sale.availableUnits[productId] = await availableUnits(productId);
@@ -1658,6 +1676,9 @@ app.post('/api/sales/:id/invoice', authenticate, locked(async (req, res) => {
 }));
 
 // Mijoz to'lovi pul harakati, daromad emas (daromad sotishda yoziladi): Dt 5010 Kt 4010
+// Sotuvdan keyingi to'lov fakturaga, avans buyurtmaga bog'lanadi
+const paymentTarget = (sale) => (sale.invoice ? { invoiceId: sale.invoice.id } : { orderId: sale.orderId });
+
 app.post('/api/sales/:id/payments', authenticate, locked(async (req, res) => {
     const sale = await findSale(req.params.id);
     if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
@@ -1667,13 +1688,11 @@ app.post('/api/sales/:id/payments', authenticate, locked(async (req, res) => {
     if (!(amount > 0)) return res.status(400).json({ error: "To'lov summasini kiriting" });
     if (!Object.hasOwn(CLIENT_PAYMENT_METHODS, method)) return res.status(400).json({ error: "To'lov usuli noto'g'ri" });
     if (amount > sale.remaining) return res.status(400).json({ error: `To'lov qoldiqdan ko'p: qoldiq ${sale.remaining}` });
-    const payment = await insertTransaction({
-        date, clientId: sale.clientId, invoiceId: sale.invoice ? sale.invoice.id : '', type: 'payment', category: 'client_payment',
+    await insertTransaction({
+        date, clientId: sale.clientId, ...paymentTarget(sale), type: 'payment', category: 'client_payment',
         description: `${sale.number}: ${sale.invoice ? "to'lov" : 'avans'}, ${CLIENT_PAYMENT_METHODS[method]}${note ? `. ${note}` : ''}`,
         amount, currency: sale.currency, rate: sale.rate
     });
-    // Sotuvdan keyingi to'lov fakturaga, avans buyurtmaga bog'lanadi
-    if (!sale.invoice) await dbRun('UPDATE transactions SET orderId = ? WHERE id = ?', [sale.orderId, payment.id]);
     await sendSale(res, sale.id);
 }));
 
@@ -1694,6 +1713,160 @@ app.delete('/api/sales/:id', authenticate, requireRole('manager', 'admin'), lock
     if (sale.payments.length) return res.status(400).json({ error: "Avval buyurtma bo'yicha avansni bekor qiling" });
     await cancelRecord('sales_orders', sale.orderId, req.user);
     res.json({ message: 'Order cancelled', number: sale.number });
+}));
+
+// Tushumni savdolarga berilgan tartibda, qoldig'idan oshirmay yozadi. sales[].remaining kamayadi. Ortgan summani qaytaradi.
+const payTowardSales = async ({ date, amount, description, bankRef, clientId }, sales) => {
+    let rest = roundMoney(amount);
+    for (const sale of sales) {
+        const part = roundMoney(Math.min(rest, sale.remaining));
+        if (!(part > 0)) continue;
+        await insertTransaction({
+            date, clientId: sale.clientId || clientId, ...paymentTarget(sale), type: 'payment', category: 'client_payment',
+            description: `${sale.number}: ${sale.invoice ? "to'lov" : 'avans'}, ${CLIENT_PAYMENT_METHODS.bank}${description ? `. ${description}` : ''}`, amount: part, bankRef
+        });
+        sale.remaining = roundMoney(sale.remaining - part);
+        rest = roundMoney(rest - part);
+    }
+    return rest;
+};
+
+// Avval yozilgan bog'lanmagan tushumni savdoga o'tkazadi: eski yozuv bekor qilinadi, o'rniga to'lov yoziladi.
+// "Daromad" bo'lib kirgan pul shu bilan daromaddan chiqadi (sotuv o'zi allaqachon daromad).
+app.post('/api/sales/:id/link-payment', authenticate, locked(async (req, res) => {
+    const sale = await findSale(req.params.id);
+    if (!sale) return res.status(404).json({ error: 'Savdo topilmadi' });
+    const receipt = await dbGet(`SELECT * FROM transactions WHERE id = ? AND ${UNLINKED_RECEIPT}`, [String(req.body.transactionId || '')]);
+    if (!receipt || !sale.clientId || receipt.clientId !== sale.clientId) return res.status(400).json({ error: "Bu mijozning bog'lanmagan tushumi topilmadi" });
+    if (sale.currency !== BASE_CURRENCY) return res.status(400).json({ error: "Valyutadagi savdoga so'mdagi tushum avtomatik bog'lanmaydi" });
+    if (!(sale.remaining > 0)) return res.status(400).json({ error: "Bu savdo to'liq to'langan" });
+    if (await cancelRecord('transactions', receipt.id, req.user) !== 'cancelled') return res.status(409).json({ error: "Tushum hozirgina o'zgartirildi, sahifani yangilang" });
+    const bankRef = receipt.bankRef || legacyBankRef(receipt);
+    const rest = await payTowardSales({ ...receipt, bankRef }, [sale]);
+    if (rest > 0) {
+        await insertTransaction({ date: receipt.date, clientId: receipt.clientId, type: receipt.type, category: receipt.category,
+            description: receipt.description, amount: rest, bankRef });
+    }
+    await sendSale(res, sale.id);
+}));
+
+// ==================== BANK KO'CHIRMASI ====================
+// Bank kirimi - mijozning qarzini to'lashi, yangi daromad emas: daromad sotuv paytida yozilgan. Shuning uchun har bir kirim
+// avval savdolarga taqqoslanadi (/match), foydalanuvchi tasdiqlagach yoziladi.
+
+const day = (date) => String(date || '').slice(0, 10);
+// bankRef ustuni paydo bo'lishidan oldin import qilingan yozuvni tanish uchun
+const legacyBankRef = (t) => ['old', day(t.date), t.type === 'expense' ? 'D' : 'K', roundMoney(t.amount), t.description || ''].join('|');
+
+// Qatorlarni tekshiradi va har biriga takrorlanmas belgi beradi. Faylda aynan bir xil ikki qator bo'lsa, tartib raqami farqlaydi.
+const readBankRows = (input) => {
+    if (!Array.isArray(input) || input.length === 0 || input.length > 5000) return { error: "1 tadan 5000 tagacha qator bo'lsin" };
+    const seen = new Map();
+    const rows = [];
+    for (const [i, r] of input.entries()) {
+        const amount = roundMoney(Number(r && r.amount));
+        if (!r || !['income', 'expense'].includes(r.type) || !(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date || '')) {
+            return { error: `${i + 1}-qator: sana, turi yoki summa noto'g'ri` };
+        }
+        const text = (key) => String(r[key] || '').trim();
+        const row = { type: r.type, date: r.date, amount, clientId: text('clientId'), supplierId: text('supplierId'), category: text('category'), description: text('description') };
+        const base = [row.date, row.type === 'expense' ? 'D' : 'K', amount, text('docNumber'), text('party'), row.description].join('|');
+        const count = (seen.get(base) || 0) + 1;
+        seen.set(base, count);
+        const legacy = legacyBankRef(row);
+        const legacyCount = (seen.get(legacy) || 0) + 1;
+        seen.set(legacy, legacyCount);
+        rows.push({ ...row, bankRef: count > 1 ? `${base}#${count}` : base, legacy, legacyCount, choice: r.choice, saleIds: r.saleIds, paymentId: r.paymentId });
+    }
+    return { rows };
+};
+
+const loadBankLedger = async () => {
+    const transactions = await dbAll("SELECT * FROM transactions WHERE cancelledAt IS NULL AND type IN ('income', 'expense', 'payment')");
+    const refs = new Set(transactions.map(t => t.bankRef).filter(Boolean));
+    const old = new Map();
+    // Izohsiz yozuv tasodifan mos kelishi mumkin, u takror deb olinmaydi
+    transactions.filter(t => !t.bankRef && t.description).forEach(t => { const k = legacyBankRef(t); old.set(k, (old.get(k) || 0) + 1); });
+    return { transactions, isDuplicate: (row) => refs.has(row.bankRef) || refs.has(row.legacy) || (old.get(row.legacy) || 0) >= row.legacyCount };
+};
+const payableSales = async () => (await listSales()).filter(s => s.clientId && s.remaining > 0 && s.currency === BASE_CURRENCY);
+
+app.post('/api/bank-import/match', authenticate, async (req, res) => {
+    try {
+        const { rows, error } = readBankRows(req.body.rows);
+        if (error) return res.status(400).json({ error });
+        const [ledger, sales] = await Promise.all([loadBankLedger(), payableSales()]);
+        // Savdo bo'limida qo'lda yozilgan bank to'lovlari
+        const manual = ledger.transactions.filter(t => t.type === 'payment' && !t.bankRef && String(t.description).includes(CLIENT_PAYMENT_METHODS.bank));
+        const usedPayments = new Set();
+        const result = rows.map((row) => {
+            const out = { duplicate: ledger.isDuplicate(row), payment: null, sales: [], allocations: [], rest: row.amount };
+            if (out.duplicate || row.type === 'expense' || !row.clientId) return out;
+            const near = (t) => Math.abs(Date.parse(day(t.date)) - Date.parse(row.date)) <= 7 * 86400000;
+            const payment = manual.find(t => t.clientId === row.clientId && !usedPayments.has(t.id) && Math.abs(t.amount - row.amount) < 0.01 && near(t));
+            // Tartib: to'lov maqsadida raqami yozilgani, keyin qoldig'i aynan shu summa, keyin eng eskisi
+            const text = row.description.toUpperCase();
+            const own = sales.filter(s => s.clientId === row.clientId);
+            const mentioned = (s) => [s.number, s.invoice && s.invoice.number].some(n => n && text.includes(n.toUpperCase()));
+            const rank = (s) => (mentioned(s) ? 0 : (Math.abs(s.remaining - row.amount) < 0.01 ? 1 : 2));
+            own.sort((a, b) => rank(a) - rank(b) || String(a.date).localeCompare(String(b.date)) || String(a.number).localeCompare(String(b.number)));
+            out.sales = own.filter(s => s.remaining > 0).map(s => ({ id: s.id, number: s.number, remaining: s.remaining }));
+            if (payment) {
+                usedPayments.add(payment.id);
+                out.payment = { id: payment.id, date: day(payment.date), description: payment.description };
+                return out;
+            }
+            for (const s of own) {
+                const part = roundMoney(Math.min(out.rest, s.remaining));
+                if (!(part > 0)) continue;
+                out.allocations.push({ id: s.id, number: s.number, amount: part });
+                s.remaining = roundMoney(s.remaining - part);
+                out.rest = roundMoney(out.rest - part);
+            }
+            return out;
+        });
+        res.json(result);
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// choice: sales - saleIds tartibida savdolarga, ortgani avans; advance - avans; payment - Savdoda yozilgan to'lovga belgi qo'yiladi;
+// other - oddiy daromad/chiqim. Takror qatorlar o'tkazib yuboriladi.
+app.post('/api/bank-import', authenticate, locked(async (req, res) => {
+    const { rows, error } = readBankRows(req.body.rows);
+    if (error) return res.status(400).json({ error });
+    for (const [i, row] of rows.entries()) {
+        const allowed = row.type === 'expense' ? ['other'] : ['sales', 'advance', 'payment', 'other'];
+        if (!allowed.includes(row.choice)) return res.status(400).json({ error: `${i + 1}-qator: nima qilinishini tanlang` });
+        if (['sales', 'advance', 'payment'].includes(row.choice) && !row.clientId) return res.status(400).json({ error: `${i + 1}-qator: mijoz aniqlanmagan` });
+        if (row.choice === 'sales' && !(Array.isArray(row.saleIds) && row.saleIds.length)) return res.status(400).json({ error: `${i + 1}-qator: savdoni tanlang` });
+    }
+    const [ledger, sales] = await Promise.all([loadBankLedger(), payableSales()]);
+    const salesById = new Map(sales.map(s => [s.id, s]));
+    const done = { sales: 0, advance: 0, matched: 0, other: 0, duplicates: 0 };
+    for (const row of rows) {
+        if (ledger.isDuplicate(row)) { done.duplicates++; continue; }
+        if (row.choice === 'payment') {
+            const linked = await dbRun(
+                "UPDATE transactions SET bankRef = ? WHERE id = ? AND clientId = ? AND type = 'payment' AND ABS(amount - ?) < 0.01 AND cancelledAt IS NULL AND COALESCE(bankRef, '') = ''",
+                [row.bankRef, String(row.paymentId || ''), row.clientId, row.amount]);
+            if (linked.changes > 0) { done.matched++; continue; }
+        }
+        if (row.choice === 'other') {
+            await insertTransaction(row);
+            done.other++;
+            continue;
+        }
+        // To'lov orada bekor qilingan yoki savdo to'langan bo'lsa, pul yo'qolmaydi: avans bo'lib qoladi
+        const chosen = row.choice === 'sales' ? [...new Set(row.saleIds)].map(id => salesById.get(id)).filter(s => s && s.clientId === row.clientId) : [];
+        const rest = await payTowardSales(row, chosen);
+        if (rest < row.amount) done.sales++;
+        if (rest > 0) {
+            await insertTransaction({ date: row.date, clientId: row.clientId, type: 'payment', category: 'client_payment',
+                description: `Savdosiz avans, ${CLIENT_PAYMENT_METHODS.bank}${row.description ? `. ${row.description}` : ''}`, amount: rest, bankRef: row.bankRef });
+            done.advance++;
+        }
+    }
+    res.json(done);
 }));
 
 // ==================== PRODUCTION RECIPES (BOM) ====================

@@ -640,6 +640,13 @@
                         <thead><tr><th>Sana</th><th>Summa</th><th>Tavsif</th><th>Amallar</th></tr></thead>
                         <tbody id="salePayments"></tbody>
                     </table>
+                    <div id="saleUnlinked" style="display: none;">
+                        <p><strong>Mijozning savdoga bog'lanmagan tushumlari.</strong> Shu savdo uchun bo'lsa, bog'lang: pul ikki marta hisoblanmaydi.</p>
+                        <table class="transactions-table">
+                            <thead><tr><th>Sana</th><th>Summa</th><th>Izoh</th><th></th></tr></thead>
+                            <tbody id="saleUnlinkedBody"></tbody>
+                        </table>
+                    </div>
                     <form id="salePaymentForm">
                         <div class="form-grid">
                             <div>
@@ -679,7 +686,22 @@
                 <button class="btn btn-secondary" id="transactionsExportBtn">📤 Excel'ga eksport</button>
                 <button class="btn btn-secondary" id="transactionsImportBtn" data-roles="accountant">📥 Excel'dan import</button>
                 <input type="file" id="transactionsImportInput" accept=".xlsx,.xls" style="display:none;">
-                <span class="excel-hint">Import: bank ko'chirmasi formatida — "Tashkilot xisob raqami/Tashkilot STIRi/Tashkilot nomi" ustuni <strong>/</strong> belgisi bilan ajratiladi (hisob raqami/STIR/nomi tartibida). "Turi" ustuniga <strong>income</strong> yoki <strong>expense</strong> yoziladi. Mijoz/Yetkazib beruvchi STIR yoki nomi bo'yicha mos kelmasa, avtomatik yaratiladi va rekvizitlari to'ldiriladi.</span>
+                <span class="excel-hint">Import: bank ko'chirmasi formatida — "Tashkilot xisob raqami/Tashkilot STIRi/Tashkilot nomi" ustuni <strong>/</strong> belgisi bilan ajratiladi (hisob raqami/STIR/nomi tartibida). "Turi" ustuniga <strong>income</strong> yoki <strong>expense</strong> yoziladi. Mijoz/Yetkazib beruvchi STIR yoki nomi bo'yicha mos kelmasa, avtomatik yaratiladi va rekvizitlari to'ldiriladi. Kirimlar savdo qarzlariga bog'lanadi, saqlashdan oldin ko'rib chiqasiz.</span>
+            </div>
+
+            <div id="bankImportModal" class="modal">
+                <div class="modal-content" style="max-width: 1100px;">
+                    <span class="close">&times;</span>
+                    <h3>Bank ko'chirmasini tekshirish</h3>
+                    <p id="bankImportSummary"></p>
+                    <div style="overflow-x: auto;">
+                        <table class="transactions-table" id="bankImportTable">
+                            <thead><tr><th>Sana</th><th>Kimdan</th><th>Summa</th><th>To'lov maqsadi</th><th>Nima qilinsin</th></tr></thead>
+                            <tbody id="bankImportBody"></tbody>
+                        </table>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="bankImportBtn">Saqlash</button>
+                </div>
             </div>
 
             <form id="transactionForm" class="form-section">

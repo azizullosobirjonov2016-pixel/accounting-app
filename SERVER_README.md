@@ -257,6 +257,10 @@ Mahsulotdagi `barcode`: yuborilmasa yoki bo'sh bo'lsa, dastur ichki EAN-13 berad
 Kafolat: `GET /warranty`, `GET /warranty/unit/:serial` (kimga sotilgan, kafolat qachongacha), `POST /warranty {serial, date, phone, complaint}`,
 `POST /warranty/:id/close {result: free|paid|rejected, resolution, parts: [{productId, quantity}]}`, `DELETE /warranty/:id` (qismlar omborga qaytadi).
 
+Bank ko'chirmasi: `POST /bank-import/match {rows}` har bir qatorga taklif qaytaradi (takror, savdolarga taqsimot, avval yozilgan to'lov), hech narsa yozmaydi.
+`POST /bank-import {rows}` tasdiqlanganini yozadi: `choice` = `sales` (+`saleIds`) | `advance` | `payment` (+`paymentId`) | `other`. Bir qator ikki marta yozilmaydi (`bankRef`).
+`POST /sales/:id/link-payment {transactionId}` avval yozilgan avans yoki "daromad"ni savdoga o'tkazadi.
+
 `GET /production/report?from=YYYY-MM&to=YYYY-MM` - oylar, ishchilar, bosqichlar va brak sabablari (24 oygacha; sex ustasiga pul ko'rsatkichlarisiz).
 
 `GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).

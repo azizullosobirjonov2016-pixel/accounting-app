@@ -497,6 +497,11 @@ class AccountingApp {
         document.getElementById('prodReportExcelBtn').addEventListener('click', () => this.exportProductionReport());
         document.getElementById('prodReportPrintBtn').addEventListener('click', () => this.printProductionReport());
         document.getElementById('stageDefect').addEventListener('focus', () => this.loadDefectReasons());
+        document.getElementById('bankImportBtn').addEventListener('click', () => this.confirmBankImport());
+        // Uzun variant tanlov maydoniga sig'maydi, ostida to'liq chiqadi
+        document.getElementById('bankImportBody').addEventListener('change', (e) => {
+            e.target.parentElement.querySelector('small').textContent = e.target.selectedOptions[0].text;
+        });
         document.getElementById('warrantySerial').addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this.lookupWarranty();
         });
@@ -580,7 +585,7 @@ class AccountingApp {
                 return;
             }
             // Hujjat oynasi dona yoki savdo oynasi ustida ochiladi - avval u yopiladi
-            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal', 'barcodeModal', 'warrantyModal']
+            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal', 'barcodeModal', 'warrantyModal', 'bankImportModal']
                 .map(id => document.getElementById(id)).find(modal => modal.style.display === 'block');
             if (opened) opened.style.display = 'none';
         });
@@ -926,6 +931,10 @@ class AccountingApp {
             <td>${esc(String(p.date).split('T')[0])}</td><td>${money(p.amount)}</td><td>${esc(p.description)}</td>
             <td>${this.canSeeCost() ? `<button class="btn btn-danger" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.cancelSalePart('payment', '${esc(p.id)}')">Bekor qilish</button>` : ''}</td></tr>`).join('')
             || '<tr><td colspan="4" class="empty-state">To\'lov yo\'q</td></tr>';
+        show('saleUnlinked', sale.unlinked?.length > 0);
+        document.getElementById('saleUnlinkedBody').innerHTML = (sale.unlinked || []).map(t => `<tr>
+            <td>${esc(String(t.date).split('T')[0])}</td><td>${money(t.amount)}</td><td>${t.type === 'income' ? 'Daromad' : 'Avans'}: ${esc(t.description)}</td>
+            <td><button class="btn btn-primary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.linkPayment('${esc(t.id)}')">Bog'lash</button></td></tr>`).join('');
         show('salePaymentForm', sale.remaining > 0);
         document.getElementById('salePaymentForm').reset();
         document.getElementById('salePaymentAmount').value = sale.remaining;
@@ -3849,9 +3858,9 @@ class AccountingApp {
         if (!file) return;
         try {
             const { rows, errors } = await excelManager.readFile('transactions', file);
-            let imported = 0, createdClients = 0, createdSuppliers = 0, updatedParties = 0;
-            let [clients, suppliers] = await Promise.all([api.getClients(), api.getSuppliers()]);
-
+            const [clients, suppliers] = await Promise.all([api.getClients(), api.getSuppliers()]);
+            this.bankParties = { clients, suppliers };
+            const items = [];
             for (const r of rows) {
                 const debit = parseFloat(r.debit) || 0;
                 const credit = parseFloat(r.credit) || 0;
@@ -3865,75 +3874,132 @@ class AccountingApp {
                 else if (t.includes('expense') || t.includes('chiqim') || t.includes('xaraj')) type = 'expense';
                 if (!type) type = credit > 0 ? 'income' : 'expense';
 
-                const amount = type === 'income' ? (credit || debit) : (debit || credit);
-                const date = this.parseImportedDate(r.date);
-                const { bankAccount, stir, name } = this.parsePartyInfo(r.partyInfo);
-                const mfo = r.mfo || '';
-
-                let clientId = '', supplierId = '';
-                if (name) {
-                    if (type === 'income') {
-                        let client = (stir && clients.find(c => c.stir && c.stir === stir))
-                            || clients.find(c => (c.name || '').toLowerCase() === name.toLowerCase());
-                        if (!client) {
-                            client = await api.addClient({ name, stir, bankAccount, mfo });
-                            clients.push(client);
-                            createdClients++;
-                        } else if (!client.bankAccount || !client.mfo || !client.stir) {
-                            const updated = await api.updateClient(client.id, {
-                                name: client.name, stir: client.stir || stir,
-                                bankAccount: client.bankAccount || bankAccount, mfo: client.mfo || mfo,
-                                phone: client.phone, address: client.address
-                            });
-                            Object.assign(client, updated);
-                            updatedParties++;
-                        }
-                        clientId = client.id;
-                    } else {
-                        let supplier = (stir && suppliers.find(s => s.stir && s.stir === stir))
-                            || suppliers.find(s => (s.name || '').toLowerCase() === name.toLowerCase());
-                        if (!supplier) {
-                            supplier = await api.addSupplier({ name, stir, bankAccount, mfo });
-                            suppliers.push(supplier);
-                            createdSuppliers++;
-                        } else if (!supplier.bankAccount || !supplier.mfo || !supplier.stir) {
-                            const updated = await api.updateSupplier(supplier.id, {
-                                name: supplier.name, stir: supplier.stir || stir,
-                                bankAccount: supplier.bankAccount || bankAccount, mfo: supplier.mfo || mfo,
-                                phone: supplier.phone, address: supplier.address, productType: supplier.productType
-                            });
-                            Object.assign(supplier, updated);
-                            updatedParties++;
-                        }
-                        supplierId = supplier.id;
-                    }
-                }
-
+                const party = { ...this.parsePartyInfo(r.partyInfo), mfo: r.mfo || '' };
                 const purpose = r.description || '';
-                const description = r.docNumber ? (purpose ? `№${r.docNumber} — ${purpose}` : `№${r.docNumber}`) : purpose;
-
-                await api.addTransaction({
-                    date, clientId, supplierId, type,
-                    category: this.resolveTransactionCategory(r.category),
-                    amount, description
+                const found = party.name && this.findBankParty(type === 'income' ? clients : suppliers, party);
+                items.push({
+                    partyInfo: party,
+                    row: {
+                        type, date: this.parseImportedDate(r.date), amount: Math.abs(type === 'income' ? (credit || debit) : (debit || credit)),
+                        clientId: type === 'income' && found ? found.id : '', supplierId: type === 'expense' && found ? found.id : '',
+                        party: party.stir || party.bankAccount || party.name, docNumber: r.docNumber || '',
+                        category: this.resolveTransactionCategory(r.category),
+                        description: r.docNumber ? (purpose ? `№${r.docNumber} — ${purpose}` : `№${r.docNumber}`) : purpose
+                    }
                 });
-                imported++;
             }
-
-            await this.displayTransactions();
-            await this.loadDashboard();
-            await this.updateClientDropdowns();
-            await this.updateSupplierDropdowns();
-
-            let msg = `Tranzaksiyalar: ${imported} ta qator import qilindi`;
-            if (createdClients) msg += `, ${createdClients} ta yangi mijoz avtomatik yaratildi`;
-            if (updatedParties) msg += `, ${updatedParties} ta kontragent rekvizitlari to'ldirildi`;
-            if (createdSuppliers) msg += `, ${createdSuppliers} ta yangi yetkazib beruvchi avtomatik yaratildi`;
-            this.reportImportResult('Tranzaksiyalar', imported, errors, msg);
+            if (!items.length) {
+                this.reportImportResult('Tranzaksiyalar', 0, errors);
+            } else {
+                const matches = await api.matchBankRows(items.map(i => i.row));
+                this.bankItems = items.map((item, i) => ({ ...item, match: matches[i] }));
+                this.bankErrors = errors;
+                this.renderBankImport();
+                document.getElementById('bankImportModal').style.display = 'block';
+            }
         } catch (err) {
-            this.showMessage('Import xatosi: ' + err.message, 'error');
+            await this.alertDialog(err.message, 'Import xatosi');
         }
         e.target.value = '';
+    }
+
+    findBankParty(list, { stir, name }) {
+        return (stir && list.find(p => p.stir && p.stir === stir)) || list.find(p => (p.name || '').toLowerCase() === name.toLowerCase());
+    }
+
+    // Har bir kirim uchun tanlov. Birinchi variant - dasturning taklifi.
+    bankChoices({ row, match, partyInfo }) {
+        const money = (v) => `${this.formatNumber(v)} so'm`;
+        const choices = [];
+        const advance = (rest) => (rest > 0 ? `, ortgani avans: ${money(rest)}` : '');
+        if (match.payment) choices.push({ label: `Savdoda yozilgan (${match.payment.date}), qayta yozilmasin`, choice: 'payment', paymentId: match.payment.id });
+        if (match.allocations.length) {
+            choices.push({ label: `Savdoga: ${match.allocations.map(a => `${a.number} ${money(a.amount)}`).join(' + ')}${advance(match.rest)}`, choice: 'sales', saleIds: match.allocations.map(a => a.id) });
+        }
+        const only = match.allocations.length === 1 && match.allocations[0].id;
+        match.sales.filter(s => s.id !== only).forEach(s => choices.push({
+            label: `Faqat ${s.number} (qoldiq ${money(s.remaining)})${advance(Math.max(0, row.amount - s.remaining))}`, choice: 'sales', saleIds: [s.id] }));
+        choices.push({ label: 'Daromad (savdoga aloqasi yo\'q)', choice: 'other' });
+        if (partyInfo.name) choices.push({ label: 'Mijoz avansi (savdosi hali yo\'q)', choice: 'advance' });
+        choices.push({ label: 'Yozilmasin', choice: 'skip' });
+        return choices;
+    }
+
+    renderBankImport() {
+        const fresh = this.bankItems.filter(i => !i.match.duplicate);
+        const count = (type) => fresh.filter(i => i.row.type === type).length;
+        document.getElementById('bankImportSummary').textContent =
+            `Kirim: ${count('income')} ta, chiqim: ${count('expense')} ta. Avval yuklangan (o'tkazib yuboriladi): ${this.bankItems.length - fresh.length} ta.`
+            + (this.bankErrors.length ? ` Faylda ${this.bankErrors.length} ta xato qator bor.` : '');
+        const rows = this.bankItems.map((item, i) => ({ item, i })).filter(({ item }) => !item.match.duplicate && item.row.type === 'income');
+        document.getElementById('bankImportTable').style.display = rows.length ? '' : 'none';
+        document.getElementById('bankImportBody').innerHTML = rows.map(({ item, i }) => `
+            <tr>
+                <td style="white-space: nowrap;">${esc(item.row.date)}</td>
+                <td>${esc(item.partyInfo.name || '-')}${item.partyInfo.name && !item.row.clientId ? '<br><small>yangi mijoz</small>' : ''}</td>
+                <td><strong>${this.formatNumber(item.row.amount)}</strong></td>
+                <td><small>${esc(item.row.description)}</small></td>
+                <td><select data-index="${i}" aria-label="Nima qilinsin" style="max-width: 20rem;">${this.bankChoices(item).map((c, n) => `<option value="${n}">${esc(c.label)}</option>`).join('')}</select><br><small>${esc(this.bankChoices(item)[0].label)}</small></td>
+            </tr>`).join('');
+        document.getElementById('bankImportBtn').disabled = fresh.length === 0;
+    }
+
+    // Kontragentni topadi, bo'lmasa ochadi; bo'sh rekvizitlarini to'ldiradi
+    async ensureBankParty({ row, partyInfo }, stats) {
+        if (!partyInfo.name) return;
+        const { bankAccount, stir, name, mfo } = partyInfo;
+        const income = row.type === 'income';
+        const list = income ? this.bankParties.clients : this.bankParties.suppliers;
+        let party = this.findBankParty(list, partyInfo);
+        if (!party) {
+            party = await (income ? api.addClient({ name, stir, bankAccount, mfo }) : api.addSupplier({ name, stir, bankAccount, mfo }));
+            list.push(party);
+            stats.created++;
+        } else if ((!party.bankAccount && bankAccount) || (!party.mfo && mfo) || (!party.stir && stir)) {
+            const data = {
+                ...party, stir: party.stir || stir, bankAccount: party.bankAccount || bankAccount, mfo: party.mfo || mfo
+            };
+            Object.assign(party, await (income ? api.updateClient(party.id, data) : api.updateSupplier(party.id, data)));
+            stats.updated++;
+        }
+        row[income ? 'clientId' : 'supplierId'] = party.id;
+    }
+
+    async confirmBankImport() {
+        const stats = { created: 0, updated: 0 };
+        let done;
+        try {
+            done = await this.withLoading(document.getElementById('bankImportBtn'), async () => {
+                const rows = [];
+                for (const [i, item] of this.bankItems.entries()) {
+                    let choice = { choice: 'other' };
+                    if (!item.match.duplicate && item.row.type === 'income') {
+                        choice = this.bankChoices(item)[document.querySelector(`#bankImportBody select[data-index="${i}"]`).value];
+                    }
+                    if (choice.choice === 'skip') continue;
+                    if (!item.match.duplicate) await this.ensureBankParty(item, stats);
+                    // Takror qatorlar ham yuboriladi: server ularni o'zi tanib o'tkazib yuboradi
+                    rows.push({ ...item.row, ...choice });
+                }
+                return rows.length ? api.importBankRows(rows) : { sales: 0, advance: 0, matched: 0, other: 0, duplicates: 0 };
+            });
+        } catch (err) {
+            await this.alertDialog(`${err.message}. Faylni qayta yuklashingiz mumkin: yozilgan qatorlar takrorlanmaydi.`, 'Import xatosi');
+            return;
+        }
+        document.getElementById('bankImportModal').style.display = 'none';
+        await this.displayTransactions();
+        await this.loadDashboard();
+        await this.updateClientDropdowns();
+        await this.updateSupplierDropdowns();
+        const parts = [[done.sales, 'savdoga bog\'landi'], [done.advance, 'avans'], [done.matched, 'avval yozilgan to\'lov'], [done.other, 'daromad/chiqim'],
+            [done.duplicates, 'takror o\'tkazildi'], [stats.created, 'yangi kontragent'], [stats.updated, 'kontragent to\'ldirildi']];
+        const imported = done.sales + done.advance + done.matched + done.other;
+        this.reportImportResult('Bank', imported, this.bankErrors, `Bank ko'chirmasi: ${parts.filter(([n]) => n).map(([n, label]) => `${n} ta ${label}`).join(', ') || 'hech narsa yozilmadi'}`);
+    }
+
+    linkPayment(transactionId) {
+        return this.saleAction((id) => api.linkSalePayment(id, transactionId), 'Tushum savdoga bog\'landi');
     }
 
     // Employees

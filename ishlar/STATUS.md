@@ -244,7 +244,6 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Mijoz to'lovi alohida tur (`payment`), daromadga qo'shilmaydi. Sotuvchi "Tranzaksiyalar"ga kirmaydi, to'lovni savdo oynasida yozadi
 - Seriya raqamli dona ikki marta sotilmaydi; sotilgan donaning ishlab chiqarish buyurtmasi bekor bo'lmaydi
 - To'lovi bor sotuv bekor bo'lmaydi: avval to'lov bekor qilinadi. Sotuv bekor bo'lsa buyurtma qayta ochiladi, avans joyida qoladi
-- Hali yo'q: bank ko'chirmasidagi kirimni savdo to'loviga bog'lash (hozir ikki marta kiritish mumkin)
 
 ## 📌 2026-12-24: materialni band qilish
 
@@ -268,13 +267,20 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Kafolat taloni; pasportda sotilgan sana va xaridor avtomatik
 - Pullik ta'mir puli avtomatik yozilmaydi, buxgalter tranzaksiya sifatida kiritadi
 - Ichki kodlar faqat korxona ichida ishlaydi; do'kon tarmoqlariga sotish uchun GS1 kodi kerak
-- Hali yo'q: bank kirimini savdo to'loviga bog'lash, repodagi avtomatik testlar, Docker
+- Hali yo'q: repodagi avtomatik testlar, Docker
 
 ## 📌 2026-12-24: sex hisoboti
 
 - "Sex hisoboti" bo'limi: oylik chiqarish, tannarx va foyda, ishchi unumi (norma / haqiqiy soat), bosqichlar, brak sabablari va yo'qotish. Excel va bosma
 - Foyda faqat seriya raqamli donalar bo'yicha: QQSsiz sotuv narxi minus to'liq tannarx. Umumiy korxona foydasi "Hisobotlar"da
 - Brak sababini yozishda avvalgi sabablar taklif qilinadi
+
+## 📌 2026-12-25: bank kirimi va savdo to'lovi
+
+- Bank ko'chirmasi importi: saqlashdan oldin tekshirish oynasi. Kirim mijoz qarzlariga taklif qilinadi (to'lov maqsadidagi raqam, keyin aynan summa, keyin eng eski qarz), ortgani avans bo'ladi va daromadga qo'shilmaydi
+- Qayta yuklangan qator va Savdoda qo'lda yozilgan bank to'lovi (summa teng, 7 kun ichida) tanib olinadi
+- Avval "daromad" bo'lib kirgan tushum savdo oynasidagi "Bog'lash" bilan to'lovga o'tadi
+- Valyutadagi savdolar avtomatik bog'lanmaydi
 
 ## 📞 Support
 

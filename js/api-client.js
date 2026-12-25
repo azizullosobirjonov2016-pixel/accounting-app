@@ -127,6 +127,10 @@ class APIClient {
     addInvoice(invoice) { return this.request('POST', '/invoices', invoice); }
     deleteInvoice(id) { return this.request('DELETE', `/invoices/${id}`); }
 
+    matchBankRows(rows) { return this.request('POST', '/bank-import/match', { rows }); }
+    importBankRows(rows) { return this.request('POST', '/bank-import', { rows }); }
+    linkSalePayment(id, transactionId) { return this.request('POST', `/sales/${id}/link-payment`, { transactionId }); }
+
     getWarrantyClaims() { return this.request('GET', '/warranty'); }
     getWarrantyUnit(serial) { return this.request('GET', `/warranty/unit/${encodeURIComponent(serial)}`); }
     addWarrantyClaim(claim) { return this.request('POST', '/warranty', claim); }
