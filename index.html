@@ -1595,6 +1595,14 @@
                     <button type="submit" class="btn btn-primary">Saqlash</button>
                 </form>
 
+                <div data-roles="admin" class="form-section">
+                    <h3>Boshlang'ich ma'lumot (Excel)</h3>
+                    <p>Material, retsept, xodimlar oyligi va tannarx sozlamalari bitta fayldan kiritiladi. Shablonni yuklab oling, to'ldiring va qayta yuklang.</p>
+                    <button type="button" class="btn btn-outline" id="setupTemplateBtn">📋 Shablon</button>
+                    <button type="button" class="btn btn-primary" id="setupImportBtn">📥 To'ldirilgan faylni yuklash</button>
+                    <input type="file" id="setupImportInput" accept=".xlsx,.xls" style="display:none;">
+                </div>
+
                 <h3>Loyiha Sozlamalarі</h3>
                 <div class="form-section">
                     <label>
@@ -1687,6 +1695,7 @@
     <script src="js/vendor/xlsx.full.min.js"></script>
     <script src="js/api-client.js"></script>
     <script src="js/excel.js"></script>
+    <script src="js/setup-import.js"></script>
     <script src="js/barcode.js"></script>
     <script src="js/documents.js"></script>
     <script src="js/app.js"></script>

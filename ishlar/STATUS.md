@@ -301,6 +301,12 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Topilib tuzatildi: ombor kirimida ro'yxat yangilanganda tanlangan mahsulot o'chib ketardi
 - Narx va oyliklar sinov uchun olingan. Qoldi: haqiqiy kompyuterga o'rnatish va haqiqiy ma'lumot bilan takrorlash
 
+## 📌 2026-12-25: boshlang'ich ma'lumot
+
+- Server foydalanuvchining Windows kompyuteriga o'rnatildi ("TAYYOR" chiqqan)
+- Sozlamalar → "Boshlang'ich ma'lumot (Excel)": material, retsept, xodim oyligi va tannarx sozlamalari bitta fayldan. Shablonda me'yorlar texnik topshiriqdan, narxlar bo'sh
+- Kutilmoqda: haqiqiy narxlar, oyliklar, elektr narxi va oylik umumiy xarajat
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.

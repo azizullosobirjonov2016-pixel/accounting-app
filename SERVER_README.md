@@ -305,6 +305,7 @@ To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir mar
 2. Server kompyuterida manzilni ochib, birinchi foydalanuvchini (rahbarni) **darhol** yarating: bo'sh bazada birinchi ro'yxatdan o'tgan odam rahbar bo'ladi.
 3. Boshqa kompyuterlarga `C:\Users\user\accounting-app-run\cert\server.cer` faylini fleshkada olib boring: ikki marta bosing → "Установить сертификат / Install Certificate" → "Локальный компьютер / Local Machine" → "Доверенные корневые центры сертификации / Trusted Root Certification Authorities". Keyin brauzerni qayta oching. `server.key` ni hech kimga bermang.
 
+- Birinchi ma'lumot: Sozlamalar → "Boshlang'ich ma'lumot (Excel)" → Shablon, to'ldirib qayta yuklang.
 - Yangilash: yangi fayllarni oling va `install-server.bat` ni qayta bosing. Baza, zaxiralar va sertifikat saqlanadi.
 - O'chirish: buyruq oynasida `install-server.bat -Remove`. Ma'lumotlar qoladi.
 - Boshqa kompyuter kira olmasa: ikkalasi bitta tarmoqdami (mehmon Wi-Fi emasmi), nom ishlamasa IP manzil bilan urinib ko'ring. IP o'zgarib turmasligi uchun uni routerda band qilib qo'ying.

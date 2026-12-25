@@ -498,6 +498,9 @@ class AccountingApp {
         document.getElementById('prodReportExcelBtn').addEventListener('click', () => this.exportProductionReport());
         document.getElementById('prodReportPrintBtn').addEventListener('click', () => this.printProductionReport());
         document.getElementById('stageDefect').addEventListener('focus', () => this.loadDefectReasons());
+        document.getElementById('setupTemplateBtn').addEventListener('click', () => XLSX.writeFile(setupImport.template(), "Boshlangich_malumot.xlsx"));
+        document.getElementById('setupImportBtn').addEventListener('click', () => document.getElementById('setupImportInput').click());
+        document.getElementById('setupImportInput').addEventListener('change', (e) => this.importSetup(e));
         document.getElementById('bankImportBtn').addEventListener('click', () => this.confirmBankImport());
         // Uzun variant tanlov maydoniga sig'maydi, ostida to'liq chiqadi
         document.getElementById('bankImportBody').addEventListener('change', (e) => {
@@ -4003,6 +4006,28 @@ class AccountingApp {
             [done.duplicates, 'takror o\'tkazildi'], [stats.created, 'yangi kontragent'], [stats.updated, 'kontragent to\'ldirildi']];
         const imported = done.sales + done.advance + done.matched + done.other;
         this.reportImportResult('Bank', imported, this.bankErrors, `Bank ko'chirmasi: ${parts.filter(([n]) => n).map(([n, label]) => `${n} ta ${label}`).join(', ') || 'hech narsa yozilmadi'}`);
+    }
+
+    async importSetup(e) {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+            const { data, errors } = setupImport.parse(XLSX.read(await file.arrayBuffer()));
+            if (errors.length) {
+                await this.alertDialog(`Hech narsa yozilmadi. Faylni to'g'rilab, qayta yuklang: ${errors.slice(0, 12).join('; ')}${errors.length > 12 ? ` va yana ${errors.length - 12} ta` : ''}`, 'Fayl to\'liq emas');
+                return;
+            }
+            const cost = data.materials.reduce((sum, m) => sum + m.norm * m.price, 0);
+            const question = `${data.materials.length} ta material, ${data.employees.length} ta xodim. Bitta "${data.settings.productName}" uchun material: ${this.formatNumber(cost)} so'm. Kiritilsinmi?`;
+            if (!(await this.confirmDialog(question))) return;
+            const done = await this.withLoading(document.getElementById('setupImportBtn'), () => setupImport.apply(api, data));
+            await this.loadSettings();
+            await this.alertDialog(`Kiritildi: ${done.materials} ta material, ${done.employees} ta xodim, retsept va sozlamalar.`
+                + (done.kept.length ? ` Avvaldan bor, qoldiq va narxiga tegilmadi: ${done.kept.join(', ')}.` : ''), 'Tayyor');
+        } catch (err) {
+            await this.alertDialog(`${err.message}. Faylni qayta yuklashingiz mumkin, yozilganlari ikkilanmaydi.`, 'Import xatosi');
+        }
     }
 
     linkPayment(transactionId) {
