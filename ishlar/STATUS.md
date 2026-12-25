@@ -294,6 +294,13 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - O'rnatgich mantiqi Windows buyruqlarining soxta nusxalari bilan sinalgan, haqiqiy Windows'da hali yurgizilmagan
 - Qo'llanma: `SERVER_README.md`, "Korxona ichida server qilish"
 
+## 📌 2026-12-25: qabul sinovi (sinov bazasida)
+
+- 5 ta drobilka 4 xodim logini bilan, HTTPS orqali brauzerda buyurtmadan sotuvgacha o'tkazildi: 21/21 tekshiruv
+- Tannarx qo'lda hisob bilan, ombor qo'lda sanoq bilan mos; kunlik zaxiradan tiklangan baza aynan bir xil
+- Topilib tuzatildi: ombor kirimida ro'yxat yangilanganda tanlangan mahsulot o'chib ketardi
+- Narx va oyliklar sinov uchun olingan. Qoldi: haqiqiy kompyuterga o'rnatish va haqiqiy ma'lumot bilan takrorlash
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.

@@ -4926,6 +4926,7 @@ class AccountingApp {
         const selects = document.querySelectorAll('#movementProduct');
 
         selects.forEach(select => {
+            const currentValue = select.value;
             select.innerHTML = '<option value="">-- Tanlang --</option>';
             products.forEach(product => {
                 const option = document.createElement('option');
@@ -4933,6 +4934,7 @@ class AccountingApp {
                 option.textContent = `${product.name} (${product.stock} ${product.unit})`;
                 select.appendChild(option);
             });
+            select.value = currentValue;
         });
     }
 
