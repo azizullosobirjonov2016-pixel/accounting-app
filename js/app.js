@@ -4,7 +4,7 @@ const esc = (value) => documentManager.esc(value);
 
 class AccountingApp {
     constructor() {
-        this.currentTab = 'dashboard';
+        this.currentTab = '';
         this.init();
     }
 
@@ -40,7 +40,8 @@ class AccountingApp {
         if (!firstTab) return;
         await this.updateHeaderOrgName();
         await this.loadCurrencies();
-        await this.switchTab(firstTab);
+        // Yuklanish paytida bo'lim bosilgan bo'lsa, foydalanuvchi birinchi bo'limga qaytarib yuborilmaydi
+        if (!this.currentTab) await this.switchTab(firstTab);
         await this.updateClientDropdowns();
         await this.updateSupplierDropdowns();
     }
@@ -2780,16 +2781,22 @@ class AccountingApp {
         return { clientMap, supplierMap };
     }
 
-    renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage) {
+    // Minglab qatorni birdaniga chizish brauzerni qotiradi: 200 tadan chiqariladi, qolgani tugma bilan
+    renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage, start = 0) {
+        const end = start + 200;
         const tbody = document.getElementById('transactionsTableBody');
-        tbody.innerHTML = '';
+        if (start === 0) tbody.innerHTML = '';
+        const more = document.getElementById('transactionsMoreBtn');
+        more.style.display = transactions.length > end ? '' : 'none';
+        more.textContent = `Yana ko'rsatish (${Math.min(end, transactions.length)} / ${transactions.length})`;
+        more.onclick = () => this.renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage, end);
 
         if (transactions.length === 0) {
             tbody.innerHTML = `<tr><td colspan="7" class="empty-state">${emptyMessage}</td></tr>`;
             return;
         }
 
-        transactions.forEach(trans => {
+        transactions.slice(start, end).forEach(trans => {
             const client = clientMap.get(trans.clientId);
             const supplier = supplierMap.get(trans.supplierId);
             const row = document.createElement('tr');
@@ -5033,11 +5040,13 @@ class AccountingApp {
     }
 
     formatNumber(number) {
-        return new Intl.NumberFormat('uz-UZ', {
+        // Formatlovchi yaratish qimmat: katta jadvallarda har katakka yangisi emas, bittasi ishlatiladi
+        this.numberFormat ||= new Intl.NumberFormat('uz-UZ', {
             style: 'decimal',
             minimumFractionDigits: 0,
             maximumFractionDigits: 0
-        }).format(number);
+        });
+        return this.numberFormat.format(number);
     }
 
     getCategoryLabel(category) {

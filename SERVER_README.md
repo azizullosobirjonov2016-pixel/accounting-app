@@ -80,6 +80,17 @@ A full-featured accounting and warehouse management system built with HTML/CSS/V
 npm run dev
 ```
 
+## Testlar
+
+```bash
+npm test        # avtomatik testlar, taxminan 10 soniya
+npm run load    # yuklama sinovi: 10 kishi, 1000 savdo, 5000 bank qatori; 1-2 daqiqa
+```
+
+Ikkalasi vaqtinchalik bazada ishlaydi, haqiqiy baza va `.env` ga tegmaydi. Node.js 18 yoki yangirog'i kerak.
+Yangi imkoniyat yoki tuzatish bilan birga `tests/*.test.js` ga tekshiruv qo'shing. `npm run load` talab (sahifa 2 soniya ichida) bajarilmasa xato kodi bilan tugaydi;
+u server javobini o'lchaydi, brauzerda chizish vaqtini emas.
+
 ---
 
 ## 📚 API Documentation

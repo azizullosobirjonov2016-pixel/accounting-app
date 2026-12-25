@@ -91,17 +91,23 @@ const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
     db.all(sql, params, (err, rows) => { if (err) reject(err); else resolve(rows); });
 });
 
+const pendingColumns = [];
 const addColumnIfNotExists = (table, columnName, columnDef) => {
-    db.all(`PRAGMA table_info(${table})`, (err, rows) => {
-        if (err) return console.error('PRAGMA error', err);
-        const exists = rows && rows.some(r => r.name === columnName);
-        if (!exists) {
+    pendingColumns.push(new Promise((resolve) => {
+        db.all(`PRAGMA table_info(${table})`, (err, rows) => {
+            if (err) { console.error('PRAGMA error', err); return resolve(); }
+            if (rows.some(r => r.name === columnName)) return resolve();
             db.run(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`, (err) => {
                 if (err) console.error(`Could not add column ${columnName} to ${table}:`, err.message);
+                resolve();
             });
-        }
-    });
+        });
+    }));
 };
+
+// Yozuvlar ko'payganda bog'lanish bo'yicha qidiruv butun jadvalni o'qimasin
+const INDEXES = [['invoices', 'orderId'], ['transactions', 'invoiceId'], ['transactions', 'orderId'], ['transactions', 'clientId'],
+    ['production_units', 'orderId'], ['production_units', 'invoiceId'], ['production_stage_log', 'unitId'], ['warranty_claims', 'unitId']];
 
 const CANCELLABLE_TABLES = ['clients', 'suppliers', 'products', 'transactions', 'invoices',
     'production_recipes', 'production_orders', 'production_units', 'employees', 'payroll_records', 'documents', 'sales_orders', 'warranty_claims'];
@@ -472,6 +478,11 @@ const initializeDatabase = () => {
         addColumnIfNotExists('production_units', 'overheadShare', 'overheadShare REAL');
         // Sotilgan paytdagi kafolat muddati: sozlama keyin o'zgarsa ham mijozga berilgan muddat o'zgarmaydi
         addColumnIfNotExists('production_units', 'warrantyMonths', 'warrantyMonths INTEGER');
+
+        // Indeks eski bazaga keyin qo'shilgan ustunlarda ham bor, shuning uchun ustunlar tayyor bo'lgach yaratiladi
+        Promise.all(pendingColumns)
+            .then(() => Promise.all(INDEXES.map(([table, column]) => dbRun(`CREATE INDEX IF NOT EXISTS idx_${table}_${column} ON ${table} (${column})`))))
+            .catch(err => console.error('Indeks yaratilmadi:', err.message));
 
         console.log('Database schema initialized');
     });
@@ -1568,16 +1579,29 @@ app.delete('/api/invoices/:id', authenticate, requireRole('manager', 'admin'), l
 const CLIENT_PAYMENT_METHODS = { bank: "Bank o'tkazmasi", cash: 'Naqd', card: 'Karta' };
 const roundMoney = (n) => Math.round(n * 100) / 100;
 
-const listSales = async () => {
-    const [plan, orders, invoices, payments, incomes, clients, products] = await Promise.all([
-        materialPlan(),
-        dbAll('SELECT * FROM sales_orders WHERE cancelledAt IS NULL'),
-        dbAll('SELECT * FROM invoices WHERE cancelledAt IS NULL'),
-        dbAll("SELECT * FROM transactions WHERE type = 'payment' AND cancelledAt IS NULL ORDER BY date, createdAt"),
-        dbAll("SELECT invoiceId, currency, rate FROM transactions WHERE type = 'income' AND COALESCE(invoiceId, '') != '' AND cancelledAt IS NULL"),
+// id berilsa, faqat shu savdoning yozuvlari o'qiladi: savdolar ko'paygani bilan bitta to'lov yoki sotuv sekinlashmaydi
+const listSales = async (id) => {
+    const [orders, invoices] = await Promise.all([
+        dbAll(`SELECT * FROM sales_orders WHERE cancelledAt IS NULL ${id ? 'AND id = ?' : ''}`, id ? [id] : []),
+        dbAll(`SELECT * FROM invoices WHERE cancelledAt IS NULL ${id ? `AND (orderId = ? OR (id = ?
+               AND NOT EXISTS (SELECT 1 FROM sales_orders o WHERE o.id = invoices.orderId AND o.cancelledAt IS NULL)))` : ''}`, id ? [id, id] : [])
+    ]);
+    const links = [...orders, ...invoices].map(row => row.id);
+    const marks = links.map(() => '?').join(', ');
+    const [plan, payments, incomes, clients, products] = await Promise.all([
+        // Reja faqat ochiq buyurtmaga kerak
+        !id || (orders.length && !invoices.length) ? materialPlan() : { byOrder: new Map() },
+        dbAll(`SELECT * FROM transactions WHERE type = 'payment' AND cancelledAt IS NULL
+               ${id ? `AND (invoiceId IN (${marks}) OR orderId IN (${marks}))` : ''} ORDER BY date, createdAt`, id ? [...links, ...links] : []),
+        dbAll(`SELECT invoiceId, currency, rate FROM transactions WHERE type = 'income' AND cancelledAt IS NULL
+               AND ${id ? `invoiceId IN (${marks})` : "COALESCE(invoiceId, '') != ''"}`, id ? links : []),
         dbAll('SELECT id, name FROM clients'),
         dbAll('SELECT id, name, unit FROM products')
     ]);
+    const paymentsBy = new Map();
+    payments.forEach(p => new Set([p.invoiceId, p.orderId]).forEach(key => {
+        if (key) paymentsBy.set(key, [...(paymentsBy.get(key) || []), p]);
+    }));
     const clientNames = new Map(clients.map(c => [c.id, c.name]));
     const productsById = new Map(products.map(p => [p.id, p]));
     const incomeByInvoice = new Map(incomes.map(t => [t.invoiceId, t]));
@@ -1586,7 +1610,8 @@ const listSales = async () => {
 
     const view = (order, invoice) => {
         const base = invoice || order;
-        const own = payments.filter(p => (invoice && p.invoiceId === invoice.id) || (order && p.orderId === order.id));
+        const linked = new Set([...(invoice && paymentsBy.get(invoice.id) || []), ...(order && paymentsBy.get(order.id) || [])]);
+        const own = [...linked].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.createdAt).localeCompare(String(b.createdAt)));
         const paid = roundMoney(own.reduce((sum, p) => sum + p.amount, 0));
         const total = roundMoney(base.total || 0);
         const income = (invoice && incomeByInvoice.get(invoice.id)) || {};
@@ -1618,7 +1643,7 @@ const listSales = async () => {
 const UNLINKED_RECEIPT = `type IN ('income', 'payment') AND cancelledAt IS NULL AND COALESCE(invoiceId, '') = '' AND COALESCE(orderId, '') = ''
     AND COALESCE(currency, '${BASE_CURRENCY}') = '${BASE_CURRENCY}' AND amount > 0`;
 
-const findSale = async (id) => (await listSales()).find(s => s.id === id);
+const findSale = async (id) => (await listSales(id)).find(s => s.id === id);
 const sendSale = async (res, id) => res.json(await findSale(id));
 
 app.get('/api/sales', authenticate, async (req, res) => {
@@ -2729,8 +2754,11 @@ app.put('/api/company-info', authenticate, async (req, res) => {
 // ==================== DOCUMENTS (shartnoma, akt, ishonchnoma, kassa order) ====================
 
 app.get('/api/documents', authenticate, async (req, res) => {
-    try { res.json(await dbAll(`SELECT * FROM (SELECT * FROM documents ${activeOnly(req)}) WHERE ${rowScope(req, 'documents')} ORDER BY createdAt DESC`)); }
-    catch (err) { res.status(500).json({ error: err.message }); }
+    try {
+        // Matn (html) ro'yxatga kerak emas va katta: u hujjat ochilganda /documents/:id dan olinadi
+        const rows = await dbAll(`SELECT * FROM (SELECT * FROM documents ${activeOnly(req)}) WHERE ${rowScope(req, 'documents')} ORDER BY createdAt DESC`);
+        res.json(rows.map(({ html, ...row }) => row));
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.get('/api/documents/:id', authenticate, async (req, res) => {
@@ -2780,12 +2808,12 @@ app.get('/api/chart-of-accounts', authenticate, (req, res) => {
 
 app.get('/api/statistics', authenticate, async (req, res) => {
     try {
-        const transactions = await dbAll('SELECT * FROM transactions WHERE cancelledAt IS NULL');
+        const sums = await dbAll('SELECT type, SUM(COALESCE(amount_base, amount)) as total FROM transactions WHERE cancelledAt IS NULL GROUP BY type');
         const settings = await getSettingsObject();
 
-        const amountOf = (t) => (t.amount_base !== null && t.amount_base !== undefined ? t.amount_base : t.amount) || 0;
-        const totalIncome = transactions.filter(t => t.type === 'income').reduce((sum, t) => sum + amountOf(t), 0);
-        const totalExpense = transactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + amountOf(t), 0);
+        const totalOf = (type) => (sums.find(s => s.type === type) || {}).total || 0;
+        const totalIncome = totalOf('income');
+        const totalExpense = totalOf('expense');
         const grossProfit = totalIncome - totalExpense;
 
         const isSimplified = settings.taxRegime === 'soddalashtirilgan';

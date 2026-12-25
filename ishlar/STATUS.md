@@ -13,7 +13,7 @@
 | TASK-7 | RBAC | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-8 | .env Config | ✅ Tugallandi | 🟡 MEDIUM | 100% |
 | TASK-9 | Settings UI | ✅ Tugallandi | 🟡 MEDIUM | 90% |
-| TASK-10 | Unit Tests | 🔴 Boshlanmagan | 🟢 LOW | 0% |
+| TASK-10 | Unit Tests | ✅ Tugallandi | 🟢 LOW | 100% |
 | TASK-11 | Reporting | 🔴 Boshlanmagan | 🟢 LOW | 0% |
 | TASK-12 | WebSocket | 🔴 Boshlanmagan | 🟢 LOW | 0% |
 | TASK-13 | Mobile UI | 🟡 Chala | 🟢 LOW | 70% |
@@ -267,7 +267,7 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Kafolat taloni; pasportda sotilgan sana va xaridor avtomatik
 - Pullik ta'mir puli avtomatik yozilmaydi, buxgalter tranzaksiya sifatida kiritadi
 - Ichki kodlar faqat korxona ichida ishlaydi; do'kon tarmoqlariga sotish uchun GS1 kodi kerak
-- Hali yo'q: repodagi avtomatik testlar, Docker
+- Hali yo'q: Docker
 
 ## 📌 2026-12-24: sex hisoboti
 
@@ -281,6 +281,13 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Qayta yuklangan qator va Savdoda qo'lda yozilgan bank to'lovi (summa teng, 7 kun ichida) tanib olinadi
 - Avval "daromad" bo'lib kirgan tushum savdo oynasidagi "Bog'lash" bilan to'lovga o'tadi
 - Valyutadagi savdolar avtomatik bog'lanmaydi
+
+## 📌 2026-12-25: avtomatik testlar va yuklama sinovi
+
+- `npm test`: 11 ta to'plam (rollar, xavfsizlik, ishlab chiqarish, sifat, tannarx va zaxira, savdo, bank, material, kafolat, shtrix-kod, sex hisoboti), har biri alohida vaqtinchalik bazada
+- `npm run load`: 10 kishi tanaffussiz. Eng sekin sahifa 0,9 s, eng sekin yozish 1,6 s (talab 2 s)
+- Sinovda topilib tuzatildi: savdo ko'paygan sari to'lov va sotuv sekinlashishi, "Tranzaksiyalar" bo'limining 2-4 soniyada ochilishi (endi 200 tadan chiqadi), hujjatlar ro'yxatida ortiqcha matn, yuklanish paytida bosilgan bo'limdan qaytarib yuborish
+- Interfeys testlari repoda emas (brauzer paketi katta), ular qo'lda yurgiziladi
 
 ## 📞 Support
 

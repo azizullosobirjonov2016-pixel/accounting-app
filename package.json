@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test.js",
+    "test": "node --test",
+    "load": "node tests/load.js",
     "seed": "node scripts/seed-currencies.js",
     "local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-local.ps1"
   },
