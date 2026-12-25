@@ -25,11 +25,12 @@ const freePort = () => new Promise((resolve, reject) => {
     });
 });
 
-const startServer = async () => {
+const startServer = async (extraEnv = {}) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accounting-test-'));
     const port = await freePort();
     const env = { ...process.env, PORT: String(port), DB_PATH: path.join(dir, 'test.db') };
-    for (const key of ['JWT_SECRET', 'BACKUP_DIR', 'BASE_CURRENCY', 'CORS_ORIGIN', 'TRUST_PROXY']) delete env[key];
+    for (const key of ['JWT_SECRET', 'BACKUP_DIR', 'BASE_CURRENCY', 'CORS_ORIGIN', 'TRUST_PROXY', 'HTTPS_KEY', 'HTTPS_CERT', 'HTTP_REDIRECT_PORT']) delete env[key];
+    Object.assign(env, extraEnv);
     // cwd vaqtinchalik papka: loyihadagi .env o'qilmaydi
     const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let log = '';
@@ -44,15 +45,14 @@ const startServer = async () => {
     };
     const url = `http://localhost:${port}`;
     for (const deadline = Date.now() + 20000; ;) {
-        const ready = await fetch(url).then((r) => r.ok, () => false);
-        if (ready) break;
+        if (log.includes('Accounting Server running')) break;
         if (child.exitCode !== null || Date.now() > deadline) {
             await stop();
             throw new Error(`Server ishga tushmadi:\n${log}`);
         }
         await new Promise((resolve) => { setTimeout(resolve, 100); });
     }
-    return { url, dir, dbFile: env.DB_PATH, stop, getLog: () => log };
+    return { url, port, dir, dbFile: env.DB_PATH, stop, getLog: () => log };
 };
 
 const createClient = (url) => {
@@ -112,4 +112,4 @@ const suite = (name, body) => test(name, { timeout: 120000 }, async () => {
     if (failures.length) assert.fail(`${count} tekshiruvdan ${failures.length} tasi xato:\n- ${failures.join('\n- ')}`);
 });
 
-module.exports = { suite, startServer, createClient, GOOD_TESTS, ROLES, ROOT };
+module.exports = { suite, startServer, createClient, GOOD_TESTS, ROLES, ROOT, freePort };

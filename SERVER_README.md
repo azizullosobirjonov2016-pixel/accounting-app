@@ -41,7 +41,7 @@ A full-featured accounting and warehouse management system built with HTML/CSS/V
 ## 🔧 Setup with Node.js Server (Production)
 
 ### Prerequisites
-- Node.js 14+ ([download](https://nodejs.org/))
+- Node.js 18+ ([download](https://nodejs.org/))
 - NPM (comes with Node.js)
 
 ### Installation
@@ -296,6 +296,20 @@ To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir mar
 - Huquqlar `server.js` dagi `ACCESS_RULES` jadvalida. Unda yozilmagan endpoint faqat `admin` ga ochiq
 - Rolga yopiq maydonlar (`HIDDEN_FIELDS`) javobdan serverda olib tashlanadi
 - Parol almashtirilsa, eski kirishlar bekor bo'ladi
+
+---
+
+## 🖥️ Korxona ichida server qilish (Windows, domensiz)
+
+1. Dastur turgan papkada `install-server.bat` ni ikki marta bosing va administrator ruxsatini bering. Oxirida "TAYYOR" va manzil chiqadi: `https://kompyuter-nomi:5000`.
+2. Server kompyuterida manzilni ochib, birinchi foydalanuvchini (rahbarni) **darhol** yarating: bo'sh bazada birinchi ro'yxatdan o'tgan odam rahbar bo'ladi.
+3. Boshqa kompyuterlarga `C:\Users\user\accounting-app-run\cert\server.cer` faylini fleshkada olib boring: ikki marta bosing → "Установить сертификат / Install Certificate" → "Локальный компьютер / Local Machine" → "Доверенные корневые центры сертификации / Trusted Root Certification Authorities". Keyin brauzerni qayta oching. `server.key` ni hech kimga bermang.
+
+- Yangilash: yangi fayllarni oling va `install-server.bat` ni qayta bosing. Baza, zaxiralar va sertifikat saqlanadi.
+- O'chirish: buyruq oynasida `install-server.bat -Remove`. Ma'lumotlar qoladi.
+- Boshqa kompyuter kira olmasa: ikkalasi bitta tarmoqdami (mehmon Wi-Fi emasmi), nom ishlamasa IP manzil bilan urinib ko'ring. IP o'zgarib turmasligi uchun uni routerda band qilib qo'ying.
+- Routerda 5000-portni internetga ochmang.
+- O'rnatgich kompyuterning avtomatik uxlashini (tokda turganda) o'chiradi. Kompyuter o'chiq bo'lsa, dastur hech kimda ishlamaydi.
 
 ---
 

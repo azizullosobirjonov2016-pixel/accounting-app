@@ -17,8 +17,8 @@
 | TASK-11 | Reporting | 🔴 Boshlanmagan | 🟢 LOW | 0% |
 | TASK-12 | WebSocket | 🔴 Boshlanmagan | 🟢 LOW | 0% |
 | TASK-13 | Mobile UI | 🟡 Chala | 🟢 LOW | 70% |
-| TASK-14 | Docker | 🔴 Boshlanmagan | 🟢 LOW | 0% |
-| TASK-15 | Deployment | 🔴 Boshlanmagan | 🟢 LOW | 0% |
+| TASK-14 | Docker | ⚪ Kerak emas (server Windows kompyuterda) | 🟢 LOW | - |
+| TASK-15 | Deployment | 🟡 Windows'da sinash qoldi | 🟢 LOW | 80% |
 
 ---
 
@@ -267,7 +267,6 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Kafolat taloni; pasportda sotilgan sana va xaridor avtomatik
 - Pullik ta'mir puli avtomatik yozilmaydi, buxgalter tranzaksiya sifatida kiritadi
 - Ichki kodlar faqat korxona ichida ishlaydi; do'kon tarmoqlariga sotish uchun GS1 kodi kerak
-- Hali yo'q: Docker
 
 ## 📌 2026-12-24: sex hisoboti
 
@@ -288,6 +287,12 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - `npm run load`: 10 kishi tanaffussiz. Eng sekin sahifa 0,9 s, eng sekin yozish 1,6 s (talab 2 s)
 - Sinovda topilib tuzatildi: savdo ko'paygan sari to'lov va sotuv sekinlashishi, "Tranzaksiyalar" bo'limining 2-4 soniyada ochilishi (endi 200 tadan chiqadi), hujjatlar ro'yxatida ortiqcha matn, yuklanish paytida bosilgan bo'limdan qaytarib yuborish
 - Interfeys testlari repoda emas (brauzer paketi katta), ular qo'lda yurgiziladi
+
+## 📌 2026-12-25: korxona ichida server
+
+- `install-server.bat`: serverni shu Windows kompyuterga o'rnatadi (avtomatik ishga tushish, tarmoq ruxsati faqat ichki tarmoqqa, o'z sertifikati bilan HTTPS), yangilash ham shu bilan
+- O'rnatgich mantiqi Windows buyruqlarining soxta nusxalari bilan sinalgan, haqiqiy Windows'da hali yurgizilmagan
+- Qo'llanma: `SERVER_README.md`, "Korxona ichida server qilish"
 
 ## 📞 Support
 

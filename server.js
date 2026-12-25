@@ -5,6 +5,8 @@ const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const fs = require('fs');
+const http = require('http');
+const https = require('https');
 const path = require('path');
 const { randomUUID, randomBytes } = require('crypto');
 require('dotenv').config();
@@ -49,7 +51,9 @@ app.use((req, res, next) => {
         'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
             "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     });
-    if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+    // Korxona ichidagi o'zimiz yaratgan sertifikatda bu sarlavha yuborilmaydi: aks holda sertifikat o'rnatilmagan
+    // kompyuterda brauzer ogohlantirishdan o'tishga ham yo'l qo'ymaydi
+    if (req.secure && !req.socket.encrypted) res.set('Strict-Transport-Security', 'max-age=31536000');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
     next();
 });
@@ -2973,8 +2977,23 @@ setInterval(backupQuietly, 60 * 60 * 1000).unref();
 
 // ==================== START SERVER ====================
 
-app.listen(PORT, () => {
-    console.log(`\n📊 Accounting Server running on http://localhost:${PORT}`);
+// HTTPS_KEY va HTTPS_CERT berilsa, server proksisiz o'zi HTTPS beradi (korxona ichki tarmog'i, domen yo'q joy)
+const useHttps = Boolean(process.env.HTTPS_KEY && process.env.HTTPS_CERT);
+const server = useHttps
+    ? https.createServer({ key: fs.readFileSync(process.env.HTTPS_KEY), cert: fs.readFileSync(process.env.HTTPS_CERT) }, app)
+    : http.createServer(app);
+
+// Brauzerga faqat kompyuter nomi yozilsa ham dastur ochilsin. Bu port band bo'lsa, asosiy server baribir ishlaydi.
+if (useHttps && process.env.HTTP_REDIRECT_PORT) {
+    http.createServer((req, res) => {
+        const [, host] = /^([a-z0-9.-]+)(:\d+)?$/i.exec(req.headers.host || '') || [];
+        if (!host) return res.writeHead(400).end();
+        res.writeHead(302, { Location: `https://${host}:${PORT}/` }).end();
+    }).on('error', err => console.warn(`${process.env.HTTP_REDIRECT_PORT}-port ochilmadi: ${err.message}`)).listen(process.env.HTTP_REDIRECT_PORT);
+}
+
+server.listen(PORT, () => {
+    console.log(`\n📊 Accounting Server running on ${useHttps ? 'https' : 'http'}://localhost:${PORT}`);
     console.log(`\n📚 API: /api/auth, /api/clients, /api/suppliers, /api/products, /api/inventory-movements,`);
     console.log(`  /api/transactions, /api/invoices, /api/production/recipes, /api/production/orders,`);
     console.log(`  /api/employees, /api/payroll, /api/settings, /api/statistics, /api/currencies, /api/exchange-rates\n`);
