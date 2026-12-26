@@ -31,6 +31,8 @@ fetch_node & a=$!
 fetch_libs & b=$!
 curl -fsSLo "$runtime/cloudflared.exe" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe & c=$!
 wait $a; wait $b; wait $c
+# Bir xil versiya har paketda bir xil sanali: robocopy ishlab turgan node.exe ni qayta yozishga urinmaydi
+touch -d '2026-01-01 00:00:00 UTC' "$node_dir/node.exe"
 
 bat() { printf '%s\r\n' '@echo off' "if not exist \"%~dp0dastur\\$2\" (echo Avval ZIP faylni oching: ong tugma, Extract all / Izvlech vse. & pause & exit /b 1)" "call \"%~dp0dastur\\$2\" %*" > "$root/$1"; }
 bat 1-ORNATISH.bat install-server.bat
