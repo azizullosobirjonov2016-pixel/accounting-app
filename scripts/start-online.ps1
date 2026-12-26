@@ -36,6 +36,11 @@ try {
 if ($status -eq 0) { throw "Server topilmadi ($local). Avval install-server.bat ni ishga tushiring." }
 if ($status -ne 403) { throw "Avval https://localhost:5000 da rahbar hisobini oching: aks holda uni internetdan birinchi kirgan odam ochib oladi." }
 
+$bundled = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime/cloudflared.exe'
+if (-not (Test-Path $exe) -and (Test-Path $bundled)) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Copy-Item $bundled $exe
+}
 if (-not (Test-Path $exe)) {
     Write-Host "cloudflared yuklab olinmoqda (Cloudflare dasturi)..."
     New-Item -ItemType Directory -Force -Path $dir | Out-Null

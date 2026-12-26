@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 
 $src = Split-Path -Parent $PSScriptRoot
 $dst = "C:\Users\user\accounting-app-run"
+if (-not (Test-Path $dst)) { $dst = Join-Path $env:USERPROFILE 'accounting-app-run' }
 $nodeDir = "C:\Program Files\nodejs"
 $env:Path = "$nodeDir;$env:Path"
 
@@ -20,9 +21,14 @@ if (-not $SyncOnly -and (Get-ScheduledTask -TaskName 'AccountingServer' -ErrorAc
 }
 
 Write-Host "Sinxronlanmoqda: $src -> $dst"
-robocopy $src $dst /MIR /XD .git node_modules backups cert /XF accounting.db accounting.db-journal .jwt-secret .env *.pkg-hash /NFL /NDL /NJH /NJS | Out-Null
+robocopy $src $dst /MIR /R:3 /W:2 /XD .git node_modules backups cert runtime yuklamalar /XF accounting.db accounting.db-journal .jwt-secret .env *.pkg-hash /NFL /NDL /NJH /NJS | Out-Null
 # robocopy: 8 va undan katta kod - fayllar to'liq ko'chmagan
 if ($LASTEXITCODE -ge 8) { throw "Fayllar ko'chirilmadi (robocopy kodi $LASTEXITCODE)" }
+# Tayyor paket (scripts/build-package.sh): Node.js va kutubxonalar ichida keladi
+if (Test-Path (Join-Path $src 'runtime')) {
+    robocopy (Join-Path $src 'runtime') (Join-Path $dst 'runtime') /E /R:3 /W:2 /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Node.js fayllari ko'chirilmadi (robocopy kodi $LASTEXITCODE)" }
+}
 if ($SyncOnly) { exit 0 }
 
 Set-Location $dst

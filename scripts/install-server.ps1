@@ -14,6 +14,10 @@ $taskName = 'AccountingServer'
 $ruleName = 'Accounting Server (LAN)'
 $app = Split-Path -Parent $PSScriptRoot
 $env:Path = "C:\Program Files\nodejs;$env:Path"
+# Tayyor paketdagi Node.js bo'lsa, kompyuterdagidan oldin shu ishlatiladi
+$bundledNode = Get-ChildItem (Join-Path $app 'runtime\node-v*\node.exe') -ErrorAction SilentlyContinue |
+    Sort-Object { [version]($_.Directory.Name -replace '^node-v', '') } | Select-Object -Last 1
+if ($bundledNode) { $env:Path = $bundledNode.DirectoryName + [IO.Path]::PathSeparator + $env:Path }
 
 function Stop-Server {
     if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
@@ -43,7 +47,7 @@ if ($Remove) {
     exit 0
 }
 
-$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$node = if ($bundledNode) { $bundledNode.FullName } else { (Get-Command node -ErrorAction SilentlyContinue).Source }
 if (-not $node) { throw "Node.js topilmadi. https://nodejs.org dan o'rnatib, qayta urining." }
 Set-Location $app
 
@@ -56,12 +60,19 @@ if ($busy) {
 }
 
 Write-Host "2/6 Kutubxonalar o'rnatilmoqda..."
-Invoke-Checked 'npm install' { npm install --omit=dev --no-audit --no-fund }
-# cmd orqali: Windows PowerShell'da xato oqimini yo'naltirish skriptni to'xtatib qo'yadi, eski npm esa bu buyruqni bilmaydi
-cmd /c "npm approve-scripts --allow-scripts-pending >nul 2>&1"
-# sqlite3 yuklanishini tekshiramiz: aks holda server jimgina ishga tushmay qoladi
-cmd /c "node -e require('sqlite3') >nul 2>&1"
-if ($LASTEXITCODE -ne 0) { npm rebuild sqlite3 }
+# Tayyor paket kutubxonalari faqat aynan shu package.json uchun yig'ilgan bo'lsa ishlatiladi, internet kerak emas
+$libs = Join-Path $app ('runtime/libs-' + (Get-FileHash (Join-Path $app 'package.json')).Hash.Substring(0, 12))
+if (Test-Path $libs) {
+    robocopy $libs (Join-Path $app 'node_modules') /MIR /R:3 /W:2 /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Kutubxonalar ko'chirilmadi (robocopy kodi $LASTEXITCODE)" }
+} else {
+    Invoke-Checked 'npm install' { npm install --omit=dev --no-audit --no-fund }
+    # cmd orqali: Windows PowerShell'da xato oqimini yo'naltirish skriptni to'xtatib qo'yadi, eski npm esa bu buyruqni bilmaydi
+    cmd /c "npm approve-scripts --allow-scripts-pending >nul 2>&1"
+    # sqlite3 yuklanishini tekshiramiz: aks holda server jimgina ishga tushmay qoladi
+    cmd /c "node -e require('sqlite3') >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) { npm rebuild sqlite3 }
+}
 Invoke-Checked 'sqlite3 tekshiruvi' { node -e "require('sqlite3')" }
 
 Write-Host "3/6 HTTPS sertifikati..."

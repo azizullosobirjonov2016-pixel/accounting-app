@@ -313,6 +313,10 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Tunnel ortida parol tanlashdan himoya har bir kiruvchining haqiqiy manzili bo'yicha
 - Cloudflare tarmog'i orqali to'liq ulanish hali haqiqiy kompyuterda sinalmagan
 
+## 📌 2026-12-26: bitta papka
+
+- `scripts/build-package.sh`: Windows uchun tayyor ZIP. O'rnatish va yangilash taqlid muhitida sinaldi, haqiqiy Windows'da hali yo'q
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.
