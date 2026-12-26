@@ -40,7 +40,8 @@ const JWT_SECRET = loadJwtSecret();
 const BASE_CURRENCY = process.env.BASE_CURRENCY || 'UZS';
 
 // Teskari proksi (Caddy, Nginx) ortida TRUST_PROXY=1 qo'ying - aks holda hamma mijoz bitta IP bo'lib ko'rinadi
-if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+// TRUST_PROXY=loopback - proksi shu kompyuterda (Cloudflare Tunnel): tarmoqdan to'g'ridan-to'g'ri kelgan soxta manzilga ishonilmaydi
+if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'loopback' ? 'loopback' : Number(process.env.TRUST_PROXY) || 1);
 app.disable('x-powered-by');
 
 app.use((req, res, next) => {
@@ -2990,6 +2991,12 @@ if (useHttps && process.env.HTTP_REDIRECT_PORT) {
         if (!host) return res.writeHead(400).end();
         res.writeHead(302, { Location: `https://${host}:${PORT}/` }).end();
     }).on('error', err => console.warn(`${process.env.HTTP_REDIRECT_PORT}-port ochilmadi: ${err.message}`)).listen(process.env.HTTP_REDIRECT_PORT);
+}
+
+// Shu kompyuterdagi Cloudflare Tunnel uchun: tashqaridan ko'rinmaydi, shifrlashni Cloudflare bajaradi
+if (process.env.LOCAL_HTTP_PORT) {
+    http.createServer(app).on('error', err => console.warn(`${process.env.LOCAL_HTTP_PORT}-port ochilmadi: ${err.message}`))
+        .listen(process.env.LOCAL_HTTP_PORT, '127.0.0.1');
 }
 
 server.listen(PORT, () => {

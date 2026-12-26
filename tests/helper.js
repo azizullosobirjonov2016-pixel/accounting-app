@@ -29,7 +29,7 @@ const startServer = async (extraEnv = {}) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'accounting-test-'));
     const port = await freePort();
     const env = { ...process.env, PORT: String(port), DB_PATH: path.join(dir, 'test.db') };
-    for (const key of ['JWT_SECRET', 'BACKUP_DIR', 'BASE_CURRENCY', 'CORS_ORIGIN', 'TRUST_PROXY', 'HTTPS_KEY', 'HTTPS_CERT', 'HTTP_REDIRECT_PORT']) delete env[key];
+    for (const key of ['JWT_SECRET', 'BACKUP_DIR', 'BASE_CURRENCY', 'CORS_ORIGIN', 'TRUST_PROXY', 'HTTPS_KEY', 'HTTPS_CERT', 'HTTP_REDIRECT_PORT', 'LOCAL_HTTP_PORT']) delete env[key];
     Object.assign(env, extraEnv);
     // cwd vaqtinchalik papka: loyihadagi .env o'qilmaydi
     const child = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });

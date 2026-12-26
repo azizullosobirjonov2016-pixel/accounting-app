@@ -307,6 +307,12 @@ Loyiha localStorage'dan butunlay voz kechib, faqat serverga (Express + SQLite) t
 - Sozlamalar → "Boshlang'ich ma'lumot (Excel)": material, retsept, xodim oyligi va tannarx sozlamalari bitta fayldan. Shablonda me'yorlar texnik topshiriqdan, narxlar bo'sh
 - Kutilmoqda: haqiqiy narxlar, oyliklar, elektr narxi va oylik umumiy xarajat
 
+## 📌 2026-12-26: internetdan kirish
+
+- `start-online.bat`: Cloudflare Tunnel (vaqtinchalik manzil yoki token bilan doimiy). Rahbar hisobi yo'q bo'lsa ishlamaydi
+- Tunnel ortida parol tanlashdan himoya har bir kiruvchining haqiqiy manzili bo'yicha
+- Cloudflare tarmog'i orqali to'liq ulanish hali haqiqiy kompyuterda sinalmagan
+
 ## 📞 Support
 
 Agar qandaydir savollar bo'lsa, bu task file'ni referans qilib ishni davom ettirib chiqing.

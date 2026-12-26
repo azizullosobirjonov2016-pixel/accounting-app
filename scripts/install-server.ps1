@@ -70,6 +70,9 @@ Set-EnvValue 'PORT' $Port
 Set-EnvValue 'HTTPS_KEY' 'cert/server.key'
 Set-EnvValue 'HTTPS_CERT' 'cert/server.cer'
 Set-EnvValue 'HTTP_REDIRECT_PORT' '80'
+# start-online.bat (Cloudflare Tunnel) shu portga ulanadi, u faqat shu kompyuter ichida ochiq
+Set-EnvValue 'LOCAL_HTTP_PORT' '5001'
+Set-EnvValue 'TRUST_PROXY' 'loopback'
 Import-Certificate -FilePath (Join-Path $app 'cert\server.cer') -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 
 Write-Host "4/6 Tarmoqqa ruxsat (faqat korxona ichki tarmog'i)..."

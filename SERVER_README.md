@@ -314,6 +314,16 @@ To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir mar
 
 ---
 
+## 🌐 Internetdan kirish (Cloudflare Tunnel)
+
+Avval `install-server.bat` o'rnatilgan va rahbar hisobi ochilgan bo'lsin. Routerda port ochilmaydi.
+
+- **Vaqtinchalik, domensiz:** `start-online.bat`. `https://...trycloudflare.com` manzili chiqadi va nusxalanadi. Har safar yangi, oyna yopilsa ishlamaydi. Cloudflare buni sinov uchun beradi, doimiy ishga mo'ljallanmagan.
+- **Doimiy, domen bilan:** domenni Cloudflare hisobiga ulang, Zero Trust → Networks → Tunnels da tunnel oching, Public hostname xizmatini `HTTP`, `127.0.0.1:5001` qiling. Berilgan tokenni administrator buyruq oynasida: `start-online.bat -Token <token>`. O'chirish: `start-online.bat -Remove`. Access bo'limida faqat xodimlar emailiga ruxsat bering.
+- Login oynasi internetda ko'rinadi: hamma parol uzun va takrorlanmas bo'lsin. Trafik Cloudflare serverlaridan o'tadi, u yerda ochiladi va qayta shifrlanadi.
+
+---
+
 ## 🔒 Internetga chiqarishdan oldin
 
 1. **Birinchi administratorni darhol yarating.** Bo'sh bazada birinchi ro'yxatdan o'tgan odam admin bo'ladi - buni server internetga ochilishidan oldin qiling.
