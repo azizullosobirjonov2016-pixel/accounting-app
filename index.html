@@ -59,12 +59,15 @@
             <div class="header-nav">
                 <button class="nav-btn active" data-tab="dashboard">Bosh Sahifa</button>
                 <button class="nav-btn" data-tab="inventory">Ombor</button>
+                <button class="nav-btn" data-tab="orders">🛒 Savdo</button>
                 <button class="nav-btn" data-tab="clients">Mijozlar</button>
                 <button class="nav-btn" data-tab="suppliers">Yetkazib Beruvchilar</button>
                 <button class="nav-btn" data-tab="transactions">Tranzaksiyalar</button>
                 <button class="nav-btn" data-tab="sales">📨 Elektron hujjatlar almashinuvi</button>
                 <button class="nav-btn" data-tab="payroll">👥 Ish haqi</button>
                 <button class="nav-btn" data-tab="production">Ishlab chiqarish</button>
+                <button class="nav-btn" data-tab="warranty">🛡️ Kafolat</button>
+                <button class="nav-btn" data-tab="prodreport">📊 Sex hisoboti</button>
                 <button class="nav-btn" data-tab="reports">Hisobotlar</button>
                 <button class="nav-btn" data-tab="taxreports">🧮 Soliq hisobotlari</button>
                 <button class="nav-btn" data-tab="documents">📄 Hujjatlar</button>
@@ -74,12 +77,13 @@
             </div>
             <div class="header-user" id="headerUser" style="display: flex; align-items: center; gap: 10px;">
                 <span id="userDisplay" style="font-size: 14px; color: #666;"></span>
+                <button id="changePasswordBtn" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;">Parol</button>
                 <button id="logoutBtn" class="btn btn-danger" style="padding: 5px 10px; font-size: 12px;">Chiqish</button>
             </div>
         </header>
 
         <!-- Confirm Dialog Modal -->
-        <div id="confirmModal" class="modal">
+        <div id="confirmModal" class="modal" style="z-index: 1100;">
             <div class="modal-content" style="max-width: 420px;">
                 <span class="close" id="confirmModalClose">&times;</span>
                 <h3 id="confirmModalTitle">Tasdiqlash</h3>
@@ -89,6 +93,62 @@
                     <button type="button" class="btn btn-danger" id="confirmModalOk">Ha, davom etish</button>
                 </div>
             </div>
+        </div>
+
+        <div id="qualityModal" class="modal" style="z-index: 1050;">
+            <div class="modal-content" style="max-width: 860px;">
+                <span class="close" id="qualityModalClose">&times;</span>
+                <button type="button" class="btn btn-primary" id="qualityPrintBtn">🖨️ Chop etish / PDF</button>
+                <div class="document-preview" id="qualityPreview"></div>
+            </div>
+        </div>
+
+        <style id="printPageStyle"></style>
+
+        <div id="barcodeModal" class="modal">
+            <div class="modal-content" style="max-width: 820px;">
+                <span class="close">&times;</span>
+                <h3>Shtrix-kodlar</h3>
+                <div class="filters">
+                    <select id="barcodeSource" aria-label="Ro'yxat turi">
+                        <option value="products">Mahsulotlar</option>
+                        <option value="units" data-roles="foreman accountant">Seriyali tayyor donalar</option>
+                    </select>
+                    <input type="text" id="barcodeSearch" placeholder="Nomi yoki kod...">
+                    <select id="barcodeFormat" aria-label="Chop etish shakli">
+                        <option value="list">Ro'yxat (A4)</option>
+                        <option value="labels">Yorliqlar (A4, qirqiladi)</option>
+                        <option value="roll">Yorliq printeri, 58×40 mm</option>
+                    </select>
+                    <button type="button" class="btn btn-primary" id="barcodePrintBtn">Ko'rish va chop etish</button>
+                </div>
+                <table class="transactions-table">
+                    <thead><tr><th><input type="checkbox" id="barcodeAll" aria-label="Hammasini tanlash"></th><th>Nomi</th><th>Shtrix-kod</th><th>Yorliq soni</th></tr></thead>
+                    <tbody id="barcodeTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="passwordModal" class="modal">
+            <div class="modal-content" style="max-width: 420px;">
+                <span class="close">&times;</span>
+                <h3>Parolni almashtirish</h3>
+                <form id="passwordForm">
+                    <div id="currentPasswordGroup">
+                        <label for="currentPassword">Hozirgi parol:</label>
+                        <input type="password" id="currentPassword" autocomplete="current-password">
+                    </div>
+                    <div>
+                        <label for="newPassword">Yangi parol (kamida 8 belgi):</label>
+                        <input type="password" id="newPassword" minlength="8" autocomplete="new-password" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="margin-top: 1rem;">Saqlash</button>
+                </form>
+            </div>
+        </div>
+
+        <div id="noAccess" class="empty-state" style="display: none;">
+            <p>Sizga hali rol berilmagan. Rahbarga murojaat qiling.</p>
         </div>
 
         <!-- DASHBOARD TAB -->
@@ -173,18 +233,30 @@
             </div>
 
             <div class="inventory-actions">
-                <button class="btn btn-primary" id="addProductBtn">Yangi Mahsulot Qo'shish</button>
-                <button class="btn btn-secondary" id="stockInBtn">Kirim (Ombor Kirimi)</button>
-                <button class="btn btn-secondary" id="stockOutBtn">Chiqim (Ombor Chiqimi)</button>
-                <button class="btn btn-info" id="adjustStockBtn">Zahira Tuzatish</button>
+                <button class="btn btn-primary" id="addProductBtn" data-roles="storekeeper accountant">Yangi Mahsulot Qo'shish</button>
+                <button class="btn btn-secondary" id="stockInBtn" data-roles="storekeeper accountant">Kirim (Ombor Kirimi)</button>
+                <button class="btn btn-secondary" id="stockOutBtn" data-roles="storekeeper accountant">Chiqim (Ombor Chiqimi)</button>
+                <button class="btn btn-info" id="adjustStockBtn" data-roles="">Zahira Tuzatish</button>
             </div>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="productsTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="productsTemplateBtn" data-roles="accountant">📋 Shablon</button>
+                <button class="btn btn-secondary" id="barcodeListBtn">🏷️ Shtrix-kodlar</button>
                 <button class="btn btn-secondary" id="productsExportBtn">📤 Excel'ga eksport</button>
-                <button class="btn btn-secondary" id="productsImportBtn">📥 Excel'dan import</button>
+                <button class="btn btn-secondary" id="productsImportBtn" data-roles="accountant">📥 Excel'dan import</button>
                 <input type="file" id="productsImportInput" accept=".xlsx,.xls" style="display:none;">
                 <span class="excel-hint">Mahsulotlarni Excel fayl orqali ommaviy qo'shish yoki eksport qilish</span>
+            </div>
+
+            <div id="purchaseSection" class="form-section" style="display: none; max-width: none;">
+                <h3>Xarid ro'yxati</h3>
+                <p class="excel-hint">Ochiq buyurtmalar uchun yetmayotgan material. Kirim qilinsa, ro'yxat o'zi qisqaradi.</p>
+                <table class="transactions-table">
+                    <thead><tr><th>Material</th><th>Kerak</th><th>Omborda</th><th>Sotib olish</th><th>Taxminiy summa</th><th>Buyurtmalar</th></tr></thead>
+                    <tbody id="purchaseTableBody"></tbody>
+                </table>
+                <p>Jami taxminan: <strong><span id="purchaseTotal"></span> so'm</strong></p>
+                <button type="button" class="btn btn-secondary" id="purchaseExportBtn">📤 Excel'ga eksport</button>
             </div>
 
             <!-- Add Product Modal -->
@@ -221,8 +293,12 @@
                                 </select>
                             </div>
                             <div>
+                                <label for="productBarcode">Shtrix-kod (bo'sh qolsa, dastur beradi):</label>
+                                <input type="text" id="productBarcode" maxlength="24" placeholder="Zavod kodini skanerlang" autocomplete="off">
+                            </div>
+                            <div>
                                 <label>Minimal Zahira:</label>
-                                <input type="number" id="minStock" min="0" value="10">
+                                <input type="number" id="minStock" min="0" step="any" value="10">
                             </div>
                             <div>
                                 <label>Valyuta (narx):</label>
@@ -230,11 +306,11 @@
                                     <option value="">-- Tanlang --</option>
                                 </select>
                             </div>
-                            <div>
+                            <div data-roles="">
                                 <label>Sotib Olish Narxi (so'm):</label>
                                 <input type="number" id="purchasePrice" min="0" step="0.01">
                             </div>
-                            <div>
+                            <div data-roles="">
                                 <label>Sotish Narxi (so'm):</label>
                                 <input type="number" id="sellingPrice" min="0" step="0.01">
                             </div>
@@ -252,6 +328,10 @@
                     <form id="stockMovementForm">
                         <div class="form-grid">
                             <div>
+                                <label for="movementScan">Shtrix-kodni skanerlang:</label>
+                                <input type="text" id="movementScan" autocomplete="off" placeholder="Kod + Enter">
+                            </div>
+                            <div>
                                 <label>Mahsulot:</label>
                                 <select id="movementProduct" required>
                                     <option value="">-- Tanlang --</option>
@@ -259,7 +339,7 @@
                             </div>
                             <div>
                                 <label for="movementQuantity">Miqdor:</label>
-                                <input type="number" id="movementQuantity" min="1" required>
+                                <input type="number" id="movementQuantity" min="0" step="any" required>
                             </div>
                             <div id="movementUnitCostGroup">
                                 <label for="movementUnitCost">Birlik narxi (ixtiyoriy — o'rtacha o'lchangan tannarxni qayta hisoblaydi):</label>
@@ -283,7 +363,7 @@
             <div class="products-list">
                 <h3>Mahsulotlar Ro'yxati</h3>
                 <div class="filters">
-                    <input type="text" id="productSearch" placeholder="Mahsulot nomini qidiring...">
+                    <input type="text" id="productSearch" placeholder="Nomi yoki shtrix-kod (skanerlash mumkin)...">
                     <select id="categoryFilter">
                         <option value="">Barcha kategoriyalar</option>
                         <option value="electronics">Elektronika</option>
@@ -463,16 +543,165 @@
             </div>
         </div>
 
+        <!-- SAVDO TAB -->
+        <div class="tab-content" id="orders">
+            <h2>🛒 Savdo</h2>
+
+            <div class="dashboard-grid">
+                <div class="stat-card"><h3>Ochiq buyurtmalar</h3><p class="stat-value" id="salesOpenCount">0</p><span class="stat-unit">ta</span></div>
+                <div class="stat-card"><h3>Mijozlar qarzi</h3><p class="stat-value" id="salesDebt">0</p><span class="stat-unit">so'm</span></div>
+                <div class="stat-card"><h3>Yetkazilmagan</h3><p class="stat-value" id="salesUndelivered">0</p><span class="stat-unit">ta</span></div>
+            </div>
+
+            <form id="orderForm" class="form-section">
+                <h3>Yangi buyurtma</h3>
+                <div class="form-grid">
+                    <div>
+                        <label for="orderClient">Mijoz:</label>
+                        <select id="orderClient" required></select>
+                    </div>
+                    <div>
+                        <label for="orderDate">Sana:</label>
+                        <input type="date" id="orderDate" required>
+                    </div>
+                    <div>
+                        <label for="orderDueDate">Tayyor bo'lish muddati:</label>
+                        <input type="date" id="orderDueDate">
+                    </div>
+                    <div>
+                        <label for="orderDescription">Izoh:</label>
+                        <input type="text" id="orderDescription">
+                    </div>
+                </div>
+                <div>
+                    <label for="orderScan">Shtrix-kodni skanerlang (mahsulot o'zi qo'shiladi):</label>
+                    <input type="text" id="orderScan" autocomplete="off" placeholder="Kod + Enter">
+                </div>
+                <div id="orderRows"></div>
+                <p>Jami: <strong id="orderTotal"></strong></p>
+                <button type="button" class="btn btn-secondary" id="addOrderRowBtn">Mahsulot qo'shish</button>
+                <button type="submit" class="btn btn-primary" id="orderSubmitBtn">Buyurtma ochish</button>
+            </form>
+
+            <div class="filters">
+                <input type="text" id="saleSearch" placeholder="Raqam, mijoz yoki seriya raqami...">
+                <select id="saleFilter">
+                    <option value="">Hammasi</option>
+                    <option value="open">Ochiq buyurtmalar</option>
+                    <option value="sold">Yetkazilmagan</option>
+                    <option value="debt">Qarzi bor</option>
+                    <option value="delivered">Yetkazilgan</option>
+                </select>
+            </div>
+            <table class="transactions-table">
+                <thead><tr><th>Raqam</th><th>Mijoz</th><th>Sana</th><th>Jami</th><th>To'langan</th><th>Qoldiq</th><th>Holati</th><th>Amallar</th></tr></thead>
+                <tbody id="salesTableBody"></tbody>
+            </table>
+
+            <div id="saleModal" class="modal">
+                <div class="modal-content" style="max-width: 820px;">
+                    <span class="close">&times;</span>
+                    <h3 id="saleModalTitle"></h3>
+                    <div id="saleInfo"></div>
+
+                    <form id="saleInvoiceForm">
+                        <h4>Sotish</h4>
+                        <div id="saleUnits"></div>
+                        <div class="form-grid">
+                            <div>
+                                <label for="saleInvoiceDate">Sotuv sanasi:</label>
+                                <input type="date" id="saleInvoiceDate" required>
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="saleInvoiceBtn">Sotish (faktura)</button>
+                    </form>
+
+                    <form id="saleDeliveryForm">
+                        <h4>Yetkazish</h4>
+                        <div class="form-grid">
+                            <div>
+                                <label for="saleDeliveryDate">Sana:</label>
+                                <input type="date" id="saleDeliveryDate" required>
+                            </div>
+                            <div>
+                                <label for="saleDeliveryAddress">Manzil:</label>
+                                <input type="text" id="saleDeliveryAddress">
+                            </div>
+                            <div>
+                                <label for="saleDeliveryReceiver">Kim qabul qildi:</label>
+                                <input type="text" id="saleDeliveryReceiver">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="saleDeliveryBtn">Yetkazildi</button>
+                    </form>
+
+                    <h4>To'lovlar</h4>
+                    <table class="transactions-table">
+                        <thead><tr><th>Sana</th><th>Summa</th><th>Tavsif</th><th>Amallar</th></tr></thead>
+                        <tbody id="salePayments"></tbody>
+                    </table>
+                    <div id="saleUnlinked" style="display: none;">
+                        <p><strong>Mijozning savdoga bog'lanmagan tushumlari.</strong> Shu savdo uchun bo'lsa, bog'lang: pul ikki marta hisoblanmaydi.</p>
+                        <table class="transactions-table">
+                            <thead><tr><th>Sana</th><th>Summa</th><th>Izoh</th><th></th></tr></thead>
+                            <tbody id="saleUnlinkedBody"></tbody>
+                        </table>
+                    </div>
+                    <form id="salePaymentForm">
+                        <div class="form-grid">
+                            <div>
+                                <label for="salePaymentAmount">Summa:</label>
+                                <input type="number" id="salePaymentAmount" min="0" step="any" required>
+                            </div>
+                            <div>
+                                <label for="salePaymentDate">Sana:</label>
+                                <input type="date" id="salePaymentDate" required>
+                            </div>
+                            <div>
+                                <label for="salePaymentMethod">Usuli:</label>
+                                <select id="salePaymentMethod">
+                                    <option value="bank">Bank o'tkazmasi</option>
+                                    <option value="cash">Naqd</option>
+                                    <option value="card">Karta</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="salePaymentNote">Izoh:</label>
+                                <input type="text" id="salePaymentNote">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="salePaymentBtn">To'lovni yozish</button>
+                    </form>
+                    <button type="button" class="btn btn-danger" id="saleCancelBtn" style="margin-top: 1rem;"></button>
+                </div>
+            </div>
+        </div>
+
         <!-- TRANSACTIONS TAB -->
         <div class="tab-content" id="transactions">
             <h2>💰 Tranzaksiyalar</h2>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="transactionsTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="transactionsTemplateBtn" data-roles="accountant">📋 Shablon</button>
                 <button class="btn btn-secondary" id="transactionsExportBtn">📤 Excel'ga eksport</button>
-                <button class="btn btn-secondary" id="transactionsImportBtn">📥 Excel'dan import</button>
+                <button class="btn btn-secondary" id="transactionsImportBtn" data-roles="accountant">📥 Excel'dan import</button>
                 <input type="file" id="transactionsImportInput" accept=".xlsx,.xls" style="display:none;">
-                <span class="excel-hint">Import: bank ko'chirmasi formatida — "Tashkilot xisob raqami/Tashkilot STIRi/Tashkilot nomi" ustuni <strong>/</strong> belgisi bilan ajratiladi (hisob raqami/STIR/nomi tartibida). "Turi" ustuniga <strong>income</strong> yoki <strong>expense</strong> yoziladi. Mijoz/Yetkazib beruvchi STIR yoki nomi bo'yicha mos kelmasa, avtomatik yaratiladi va rekvizitlari to'ldiriladi.</span>
+                <span class="excel-hint">Import: bank ko'chirmasi formatida — "Tashkilot xisob raqami/Tashkilot STIRi/Tashkilot nomi" ustuni <strong>/</strong> belgisi bilan ajratiladi (hisob raqami/STIR/nomi tartibida). "Turi" ustuniga <strong>income</strong> yoki <strong>expense</strong> yoziladi. Mijoz/Yetkazib beruvchi STIR yoki nomi bo'yicha mos kelmasa, avtomatik yaratiladi va rekvizitlari to'ldiriladi. Kirimlar savdo qarzlariga bog'lanadi, saqlashdan oldin ko'rib chiqasiz.</span>
+            </div>
+
+            <div id="bankImportModal" class="modal">
+                <div class="modal-content" style="max-width: 1100px;">
+                    <span class="close">&times;</span>
+                    <h3>Bank ko'chirmasini tekshirish</h3>
+                    <p id="bankImportSummary"></p>
+                    <div style="overflow-x: auto;">
+                        <table class="transactions-table" id="bankImportTable">
+                            <thead><tr><th>Sana</th><th>Kimdan</th><th>Summa</th><th>To'lov maqsadi</th><th>Nima qilinsin</th></tr></thead>
+                            <tbody id="bankImportBody"></tbody>
+                        </table>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="bankImportBtn">Saqlash</button>
+                </div>
             </div>
 
             <form id="transactionForm" class="form-section">
@@ -498,7 +727,7 @@
                         <label>Turi:</label>
                         <select id="transType" required>
                             <option value="income">Daromad / Xarid</option>
-                            <option value="expense">Chiqim / Xaraj</option>
+                            <option value="expense" data-roles="accountant">Chiqim / Xaraj</option>
                         </select>
                     </div>
                     <div>
@@ -548,6 +777,7 @@
                         <option value="">Hammasini ko'rsatish</option>
                         <option value="income">Faqat daromad</option>
                         <option value="expense">Faqat chiqim</option>
+                        <option value="payment">Faqat mijoz to'lovi</option>
                     </select>
                     <button class="btn btn-secondary" id="applyFilter">Filtrlash</button>
                     <button class="btn btn-outline" id="clearFilter">Tozalash</button>
@@ -567,6 +797,7 @@
                     <tbody id="transactionsTableBody">
                     </tbody>
                 </table>
+                <button type="button" class="btn btn-secondary" id="transactionsMoreBtn" style="display: none; margin-top: 1rem;"></button>
             </div>
         </div>
 
@@ -576,9 +807,9 @@
             <p class="excel-hint">"📄 Hujjatlar" bo'limida shakllantirilgan va saqlangan barcha rasmiy hujjatlar (hisob-faktura, akt, shartnoma, kassa orderi, ishonchnoma, solishtirma dalolatnoma) shu yerda yagona ro'yxatda kuzatiladi — Didox uslubidagi elektron hujjat aylanish holati bilan.</p>
 
             <div class="excel-toolbar">
-                <button class="btn btn-outline" id="docExchangeTemplateBtn">📋 Shablon</button>
+                <button class="btn btn-outline" id="docExchangeTemplateBtn" data-roles="accountant">📋 Shablon</button>
                 <button class="btn btn-secondary" id="docExchangeExportBtn">📤 Eksport</button>
-                <button class="btn btn-secondary" id="docExchangeImportBtn">📥 Import</button>
+                <button class="btn btn-secondary" id="docExchangeImportBtn" data-roles="accountant">📥 Import</button>
                 <input type="file" id="docExchangeImportInput" accept=".xlsx,.xls" style="display:none;">
             </div>
             <p class="excel-hint">Import/Eksport — soliq.uz shaxsiy kabinetidan yuklab olinadigan <code>docs_&lt;STIR&gt;.xlsx</code> hisob-fakturalar ro'yxati formatida. Import qilinganda tashkilotingiz STIR raqami sotuvchi ustunida bo'lsa kontragent "Mijozlar"ga, xaridor ustunida bo'lsa "Yetkazib beruvchilar"ga avtomatik joylashtiriladi va har bir hujjat uchun elektron hisob-faktura yaratiladi. Har bir tovar qatori "📦 Ombor"dagi mahsulot bilan nomi bo'yicha moslashtiriladi: tashkilotingiz sotuvchi bo'lsa — ombordan <strong>ayiriladi</strong> (chiqim). Agar ombordagi zahira faktura miqdoriga yetmasa (jumladan mahsulot umuman topilmasa), lekin shu mahsulot uchun "🏭 Ishlab chiqarish" bo'limida oldindan kalkulyatsiya (retsept) kiritilgan bo'lsa — yetishmagan qism shu kalkulyatsiya bo'yicha (xom ashyo omborda yetarli bo'lsa) avtomatik ishlab chiqarilib, so'ng to'liq miqdorda sotiladi va ishlab chiqarilgan qism uchun tannarx/foyda ko'rsatilgan dalolatnoma shakllantiriladi (tannarxga Sozlamalardagi "Ishlab chiqarish ustama foizi" qo'shiladi). Mos kalkulyatsiya topilmasa — o'tkazib yuboriladi. Xaridor bo'lsangiz — ombor <strong>ga qo'shiladi</strong> (kirim; topilmasa yangi mahsulot avtomatik yaratiladi).</p>
@@ -710,11 +941,209 @@
         </div>
 
         <!-- PRODUCTION TAB -->
+        <div class="tab-content" id="prodreport">
+            <h2>📊 Sex hisoboti</h2>
+            <form id="prodReportForm" class="filters">
+                <label for="prodReportFrom">Qaysi oydan:</label>
+                <input type="month" id="prodReportFrom" required>
+                <label for="prodReportTo">Qaysi oygacha:</label>
+                <input type="month" id="prodReportTo" required>
+                <button type="submit" class="btn btn-primary">Ko'rsatish</button>
+                <button type="button" class="btn btn-secondary" id="prodReportExcelBtn">📤 Excel</button>
+                <button type="button" class="btn btn-secondary" id="prodReportPrintBtn">🖨️ Chop etish</button>
+            </form>
+            <div id="prodReportContent"></div>
+        </div>
+
+        <div class="tab-content" id="warranty">
+            <h2>🛡️ Kafolat</h2>
+            <div class="form-section" style="max-width: none;">
+                <h3>Seriya raqami bo'yicha tekshirish</h3>
+                <div class="filters">
+                    <input type="text" id="warrantySerial" placeholder="Seriya raqamini yozing yoki skanerlang" autocomplete="off">
+                    <button type="button" class="btn btn-primary" id="warrantyLookupBtn">Tekshirish</button>
+                </div>
+                <div id="warrantyInfo"></div>
+                <form id="warrantyForm" style="display: none;">
+                    <h4 style="margin-top: 1rem;">Yangi murojaat</h4>
+                    <div class="form-grid">
+                        <div><label for="warrantyDate">Sana:</label><input type="date" id="warrantyDate" required></div>
+                        <div><label for="warrantyPhone">Telefon:</label><input type="text" id="warrantyPhone"></div>
+                        <div><label for="warrantyComplaint">Nosozlik:</label><input type="text" id="warrantyComplaint" required></div>
+                    </div>
+                    <button type="submit" class="btn btn-primary" id="warrantySubmitBtn">Murojaat ochish</button>
+                </form>
+            </div>
+
+            <div class="filters">
+                <input type="text" id="warrantySearch" placeholder="Raqam, seriya, mijoz yoki nosozlik...">
+                <select id="warrantyFilter" aria-label="Holati">
+                    <option value="">Hammasi</option>
+                    <option value="open">Ochiq</option>
+                    <option value="closed">Yopilgan</option>
+                </select>
+            </div>
+            <table class="transactions-table">
+                <thead><tr><th>Raqam</th><th>Dona</th><th>Mijoz</th><th>Nosozlik</th><th>Kafolat</th><th>Holati</th><th>Amallar</th></tr></thead>
+                <tbody id="warrantyTableBody"></tbody>
+            </table>
+
+            <div id="warrantyModal" class="modal">
+                <div class="modal-content" style="max-width: 720px;">
+                    <span class="close">&times;</span>
+                    <h3 id="warrantyModalTitle"></h3>
+                    <p id="warrantyModalInfo"></p>
+                    <form id="warrantyCloseForm">
+                        <div class="form-grid">
+                            <div>
+                                <label for="warrantyResult">Natija:</label>
+                                <select id="warrantyResult">
+                                    <option value="free">Kafolat bo'yicha bepul ta'mir</option>
+                                    <option value="paid">Pullik ta'mir</option>
+                                    <option value="rejected">Rad etildi</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="warrantyResolution">Nima qilindi:</label>
+                                <input type="text" id="warrantyResolution" required>
+                            </div>
+                        </div>
+                        <p class="excel-hint">Bolg'acha va elakka kafolat tatbiq etilmaydi. Qismlar saqlanganda ombordan chiqariladi.</p>
+                        <div id="warrantyParts"></div>
+                        <button type="button" class="btn btn-secondary" id="warrantyPartAddBtn">Qism qo'shish</button>
+                        <button type="submit" class="btn btn-primary" id="warrantyCloseBtn">Murojaatni yopish</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
         <div class="tab-content" id="production">
             <h2>🏭 Ishlab chiqarish</h2>
 
-            <form id="productionForm" class="form-section">
-                <h3>Ishlab chiqarish Buyurtmasi</h3>
+            <div id="demandSection" class="production-list" style="display: none;">
+                <h3>Buyurtmalar uchun ishlab chiqarish kerak</h3>
+                <table class="transactions-table">
+                    <thead><tr><th>Mahsulot</th><th>Soni</th><th>Eng yaqin muddat</th><th>Buyurtmalar</th><th>Material</th></tr></thead>
+                    <tbody id="demandTableBody"></tbody>
+                </table>
+            </div>
+
+            <form id="unitForm" data-roles="foreman" class="form-section">
+                <h3>Seriyali ishlab chiqarish (8 bosqich)</h3>
+                <p>Har bir donaga seriya raqami beriladi va materiali ombordan olinadi. Tayyor mahsulot omborga faqat sinovdan o'tgach qo'shiladi.</p>
+                <div class="form-grid">
+                    <div>
+                        <label for="unitRecipe">Retsept:</label>
+                        <select id="unitRecipe" required>
+                            <option value="">-- Tanlang --</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="unitQuantity">Necha dona:</label>
+                        <input type="number" id="unitQuantity" min="1" max="100" step="1" value="1" required>
+                    </div>
+                    <div>
+                        <label for="unitDate">Sana:</label>
+                        <input type="date" id="unitDate" required>
+                    </div>
+                    <div>
+                        <label for="unitDescription">Izoh:</label>
+                        <input type="text" id="unitDescription" placeholder="Mijoz yoki buyurtma №">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary" id="unitSubmitBtn">Ishga tushirish</button>
+            </form>
+
+            <div class="production-list" id="unitSummarySection" style="display: none;">
+                <h3>Oylik natija</h3>
+                <div class="filters"><input type="month" id="unitMonth" aria-label="Oy"></div>
+                <div id="unitSummary" class="report-summary"></div>
+            </div>
+
+            <div class="production-list">
+                <h3>Donalar</h3>
+                <div class="filters">
+                    <input type="text" id="unitSearch" placeholder="Seriya raqami yoki mahsulot...">
+                    <select id="unitStatusFilter">
+                        <option value="in_progress">Jarayonda</option>
+                        <option value="done">Tayyor</option>
+                        <option value="scrapped">Yaroqsiz</option>
+                        <option value="">Hammasi</option>
+                    </select>
+                </div>
+                <table class="transactions-table" id="unitTable">
+                    <thead>
+                        <tr>
+                            <th>Seriya raqami</th>
+                            <th>Mahsulot</th>
+                            <th>Boshlangan</th>
+                            <th>Bosqich</th>
+                            <th>Material xarajati</th>
+                            <th>Amallar</th>
+                        </tr>
+                    </thead>
+                    <tbody id="unitTableBody"></tbody>
+                </table>
+            </div>
+
+            <div id="unitModal" class="modal">
+                <div class="modal-content" style="max-width: 760px;">
+                    <span class="close">&times;</span>
+                    <h3 id="unitModalTitle"></h3>
+                    <form id="stageForm" data-roles="foreman">
+                        <h4 id="stageFormTitle"></h4>
+                        <div class="form-grid">
+                            <div>
+                                <label for="stageEmployee">Bajaruvchi:</label>
+                                <select id="stageEmployee" required></select>
+                            </div>
+                            <div>
+                                <label for="stageHours">Sarflangan soat:</label>
+                                <input type="number" id="stageHours" min="0" step="any" required>
+                            </div>
+                            <div>
+                                <label for="stageResult">Natija:</label>
+                                <select id="stageResult">
+                                    <option value="pass">Bajarildi, bosqich yopilsin</option>
+                                    <option value="rework">Brak: qayta ishlanadi</option>
+                                    <option value="scrap">Yaroqsiz: dona to'xtatilsin</option>
+                                </select>
+                            </div>
+                            <div id="stageDefectGroup" style="display: none;">
+                                <label for="stageDefect">Brak sababi:</label>
+                                <input type="text" id="stageDefect" list="defectReasons" autocomplete="off">
+                                <datalist id="defectReasons"></datalist>
+                            </div>
+                            <div>
+                                <label for="stageNote">Izoh:</label>
+                                <input type="text" id="stageNote" placeholder="O'lchov, bayonnoma №">
+                            </div>
+                        </div>
+                        <div id="stageTests"></div>
+                        <button type="submit" class="btn btn-primary" id="stageSubmitBtn">Saqlash</button>
+                    </form>
+                    <div id="unitDocuments"></div>
+                    <div id="unitCostSection" style="display: none;">
+                        <h4 style="margin-top: 1.5rem;">Tannarx, so'm</h4>
+                        <table class="transactions-table">
+                            <thead><tr><th>Tarkib</th><th>Reja</th><th>Haqiqat</th></tr></thead>
+                            <tbody id="unitCostBody"></tbody>
+                        </table>
+                    </div>
+                    <h4 style="margin-top: 1.5rem;">Tarix</h4>
+                    <div style="overflow-x: auto;">
+                        <table class="transactions-table">
+                            <thead>
+                                <tr><th>Vaqt</th><th>Bosqich</th><th>Bajaruvchi</th><th>Soat</th><th>Natija</th></tr>
+                            </thead>
+                            <tbody id="unitLogBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <form id="productionForm" data-roles="accountant" class="form-section">
+                <h3>Bosqichsiz (tezkor) ishlab chiqarish</h3>
                 <div class="form-grid">
                     <div>
                         <label>Sana:</label>
@@ -737,7 +1166,7 @@
                     </div>
                     <div>
                         <label>Soni:</label>
-                        <input type="number" id="productionQuantity" min="1" value="1" required>
+                        <input type="number" id="productionQuantity" min="0" step="any" value="1" required>
                     </div>
                     <div>
                         <label>Tavsifi:</label>
@@ -782,7 +1211,7 @@
 
             <div class="recipe-management">
                 <h3>Ishlab chiqarish Retseptlari (BOM)</h3>
-                <form id="recipeForm" class="form-section">
+                <form id="recipeForm" data-roles="foreman" class="form-section">
                     <div class="form-grid">
                         <div>
                             <label>Mahsulot:</label>
@@ -1076,9 +1505,39 @@
         <div class="tab-content" id="settings">
             <h2>⚙️ Sozlamalar</h2>
             
+            <div class="settings-section" data-roles="admin">
+                <h3>Foydalanuvchilar</h3>
+                <form id="userForm" class="form-section">
+                    <div class="form-grid">
+                        <div>
+                            <label for="newUserName">Ism:</label>
+                            <input type="text" id="newUserName" required>
+                        </div>
+                        <div>
+                            <label for="newUserUsername">Login:</label>
+                            <input type="text" id="newUserUsername" autocomplete="off" required>
+                        </div>
+                        <div>
+                            <label for="newUserPassword">Parol (kamida 8 belgi):</label>
+                            <input type="password" id="newUserPassword" minlength="8" autocomplete="new-password" required>
+                        </div>
+                        <div>
+                            <label for="newUserRole">Rol:</label>
+                            <select id="newUserRole" required></select>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Qo'shish</button>
+                </form>
+                <table class="transactions-table">
+                    <thead><tr><th>Ism</th><th>Login</th><th>Rol</th><th>Amallar</th></tr></thead>
+                    <tbody id="usersTableBody"></tbody>
+                </table>
+                <p class="excel-hint">Kirishni yopish uchun rolni "Kirish yo'q" qiling. Yangi parol qo'yilsa, odam hamma qurilmada chiqib ketadi.</p>
+            </div>
+
             <div class="settings-section">
                 <h3>Soliq Stavkalari (O'zbekiston Respublikasi, amaldagi)</h3>
-                <form id="settingsForm" class="form-section">
+                <form id="settingsForm" data-roles="admin" class="form-section">
                     <div class="form-grid">
                         <div>
                             <label>Soliq rejimi:</label>
@@ -1111,10 +1570,38 @@
                             <label>Ishlab chiqarish ustama foizi (mehnat/ishlov xarajati) (%):</label>
                             <input type="number" id="productionMarkup" value="20" min="0" max="100" step="0.1">
                         </div>
+                        <div>
+                            <label for="electricityPrice">Elektr narxi (1 kVt·soat, so'm):</label>
+                            <input type="number" id="electricityPrice" value="0" min="0" step="any">
+                        </div>
+                        <div>
+                            <label for="monthlyHours">Bir ishchining oylik ish soati:</label>
+                            <input type="number" id="monthlyHours" value="160" min="1" step="any">
+                        </div>
+                        <div>
+                            <label for="unitOverhead">Bir donaga umumiy xarajat ulushi (ijara va h.k., so'm):</label>
+                            <input type="number" id="unitOverhead" value="0" min="0" step="any">
+                        </div>
+                        <div>
+                            <label for="warrantyMonths">Kafolat muddati (oy):</label>
+                            <input type="number" id="warrantyMonths" value="12" min="1" step="1">
+                        </div>
+                        <div style="grid-column: 1 / -1;">
+                            <label for="passportSpecs">Pasportdagi texnik ko'rsatkichlar (har qatorda "Nomi: qiymati"):</label>
+                            <textarea id="passportSpecs" rows="11" style="width: 100%;"></textarea>
+                        </div>
                     </div>
                     <p class="excel-hint">QQS + Foyda solig'i umumbelgilangan rejimda qo'llanadi. Aylanma solig'i — soddalashtirilgan rejimdagi kichik korxonalar uchun (QQS va Foyda solig'i o'rniga). Ishlab chiqarish ustama foizi — "📨 Elektron hujjatlar almashinuvi" importida omborda topilmagan, lekin kalkulyatsiyasi (retsepti) mavjud mahsulot avtomatik ishlab chiqarilganda, xom ashyo tannarxiga qo'shiladigan mehnat/ishlov xarajati ustamasi.</p>
                     <button type="submit" class="btn btn-primary">Saqlash</button>
                 </form>
+
+                <div data-roles="admin" class="form-section">
+                    <h3>Boshlang'ich ma'lumot (Excel)</h3>
+                    <p>Material, retsept, xodimlar oyligi va tannarx sozlamalari bitta fayldan kiritiladi. Shablonni yuklab oling, to'ldiring va qayta yuklang.</p>
+                    <button type="button" class="btn btn-outline" id="setupTemplateBtn">📋 Shablon</button>
+                    <button type="button" class="btn btn-primary" id="setupImportBtn">📥 To'ldirilgan faylni yuklash</button>
+                    <input type="file" id="setupImportInput" accept=".xlsx,.xls" style="display:none;">
+                </div>
 
                 <h3>Loyiha Sozlamalarі</h3>
                 <div class="form-section">
@@ -1139,9 +1626,9 @@
                 <h3>Ma'lumotlarni Boshqarish</h3>
                 <div class="data-management">
                     <button class="btn btn-warning" id="backupData">Zaxiraga Olingan Faylni Yuklash</button>
-                    <button class="btn btn-warning" id="restoreData">Fayldan Qaytarish</button>
+                    <button class="btn btn-warning" id="restoreData" data-roles="admin">Fayldan Qaytarish</button>
                     <input type="file" id="restoreInput" style="display:none;" accept=".json">
-                    <button class="btn btn-danger" id="clearData" onclick="return confirm('Barcha ma\'lumotlar o\'chib ketadi. Ishonch hosil qilamiz?')">Barcha Ma'lumotlarni O'chirish</button>
+                    <button class="btn btn-danger" id="clearData" data-roles="admin" onclick="return confirm('Barcha ma\'lumotlar o\'chib ketadi. Ishonch hosil qilamiz?')">Barcha Ma'lumotlarni O'chirish</button>
                 </div>
 
                 <h3>Currency Management (Admin)</h3>
@@ -1208,6 +1695,8 @@
     <script src="js/vendor/xlsx.full.min.js"></script>
     <script src="js/api-client.js"></script>
     <script src="js/excel.js"></script>
+    <script src="js/setup-import.js"></script>
+    <script src="js/barcode.js"></script>
     <script src="js/documents.js"></script>
     <script src="js/app.js"></script>
 </body>

@@ -10,6 +10,11 @@ yarn-error.log*
 .env.local
 .env.*.local
 
+# Maxfiy kalit va kunlik zaxiralar
+.jwt-secret
+backups/
+cert/
+
 # Database
 *.db
 *.sqlite

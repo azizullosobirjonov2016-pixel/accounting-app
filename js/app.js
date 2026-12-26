@@ -1,7 +1,10 @@
 // Main Application Logic
+// innerHTML'ga qo'yiladigan har qanday foydalanuvchi matni shu orqali o'tadi
+const esc = (value) => documentManager.esc(value);
+
 class AccountingApp {
     constructor() {
-        this.currentTab = 'dashboard';
+        this.currentTab = '';
         this.init();
     }
 
@@ -24,21 +27,126 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
+        await this.startApp();
+    }
+
+    async startApp() {
+        api.setUser(this.currentUser);
         this.showMainApp();
         this.setupEventListeners();
         this.updateUserDisplay();
+        this.applyRole();
+        const [firstTab] = this.allowedTabs();
+        if (!firstTab) return;
         await this.updateHeaderOrgName();
         await this.loadCurrencies();
-        await this.loadDashboard();
+        // Yuklanish paytida bo'lim bosilgan bo'lsa, foydalanuvchi birinchi bo'limga qaytarib yuborilmaydi
+        if (!this.currentTab) await this.switchTab(firstTab);
         await this.updateClientDropdowns();
         await this.updateSupplierDropdowns();
     }
 
-    // Role-based UI checks - based on the JWT session restored via /api/auth/me
-    canAccess(requiredRole) {
-        if (!this.currentUser) return false;
-        const roleHierarchy = { user: 1, manager: 2, admin: 3 };
-        return (roleHierarchy[this.currentUser.role] || 0) >= (roleHierarchy[requiredRole] || 0);
+    // ROLLAR. Bu yerda faqat ko'rinish boshqariladi, haqiqiy tekshiruv serverda (ACCESS_RULES).
+    allowedTabs() {
+        const all = [...document.querySelectorAll('.nav-btn')].map(b => b.dataset.tab);
+        const byRole = {
+            admin: all,
+            manager: all,
+            foreman: ['production', 'inventory', 'warranty', 'prodreport'],
+            storekeeper: ['inventory', 'suppliers'],
+            seller: ['orders', 'clients', 'inventory', 'warranty', 'sales', 'documents'],
+            accountant: all.filter(t => !['activity', 'settings'].includes(t))
+        };
+        return byRole[this.currentUser.role] || [];
+    }
+
+    applyRole() {
+        const { role } = this.currentUser;
+        const tabs = this.allowedTabs();
+        document.body.dataset.role = role;
+        document.querySelectorAll('.nav-btn').forEach(b => { b.style.display = tabs.includes(b.dataset.tab) ? '' : 'none'; });
+        // data-roles="..." - element faqat shu rollarga (rahbar va menejerga har doim) ko'rinadi
+        document.querySelectorAll('[data-roles]').forEach(el => {
+            const roles = el.dataset.roles.split(' ').filter(Boolean);
+            const visible = role === 'admin' || (role === 'manager' && !roles.includes('admin')) || roles.includes(role);
+            // Formalar kodga kerak, shuning uchun yashiriladi; <option> esa yashirilmaydi, olib tashlanadi
+            if (!visible) el.tagName === 'OPTION' ? el.remove() : el.classList.add('role-hidden');
+        });
+        if (tabs.length === 0) {
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            document.getElementById('noAccess').style.display = '';
+        }
+        if (role === 'admin') this.loadUsers();
+    }
+
+    canSeeCost() {
+        return ['admin', 'manager', 'accountant'].includes(this.currentUser?.role);
+    }
+
+    // FOYDALANUVCHILAR (faqat rahbar)
+    async loadUsers() {
+        const { roles, users } = await api.getUsers();
+        const options = (selected) => Object.entries(roles)
+            // Eski rol yangi odamga taklif qilinmaydi, faqat hozir shu rolda turganda ko'rinadi
+            .filter(([key]) => key !== 'manager' || selected === 'manager')
+            .map(([key, label]) => `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(label)}</option>`).join('');
+        document.getElementById('newUserRole').innerHTML = options('seller');
+        document.getElementById('usersTableBody').innerHTML = users.map(u => `
+            <tr>
+                <td>${esc(u.name)}</td>
+                <td>${esc(u.username)}</td>
+                <td><select aria-label="${esc(u.name)} roli" onchange="app.changeUserRole('${esc(u.id)}', this.value)">${options(u.role)}</select></td>
+                <td><button class="btn btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.openPasswordModal('${esc(u.id)}')">Yangi parol</button></td>
+            </tr>`).join('');
+    }
+
+    async handleAddUser(e) {
+        e.preventDefault();
+        const value = (id) => document.getElementById(id).value;
+        try {
+            await api.addUser({ name: value('newUserName'), username: value('newUserUsername'), password: value('newUserPassword'), role: value('newUserRole') });
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('userForm').reset();
+        await this.loadUsers();
+        this.showMessage('Foydalanuvchi qo\'shildi', 'success');
+    }
+
+    async changeUserRole(id, role) {
+        try {
+            await api.updateUser(id, { role });
+            if (id === this.currentUser.id) { location.reload(); return; }
+            this.showMessage('Rol o\'zgartirildi', 'success');
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+        }
+        await this.loadUsers();
+    }
+
+    // userId berilsa - rahbar boshqa odamga yangi parol qo'yadi, berilmasa - o'z parolini almashtiradi
+    openPasswordModal(userId = null) {
+        this.passwordUserId = userId === this.currentUser.id ? null : userId;
+        document.getElementById('passwordForm').reset();
+        const own = !this.passwordUserId;
+        document.getElementById('currentPasswordGroup').style.display = own ? '' : 'none';
+        document.getElementById('currentPassword').required = own;
+        document.getElementById('passwordModal').style.display = 'block';
+    }
+
+    async handlePasswordSubmit(e) {
+        e.preventDefault();
+        const newPassword = document.getElementById('newPassword').value;
+        try {
+            if (this.passwordUserId) await api.updateUser(this.passwordUserId, { password: newPassword });
+            else await api.changePassword(document.getElementById('currentPassword').value, newPassword);
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('passwordModal').style.display = 'none';
+        this.showMessage('Parol almashtirildi', 'success');
     }
 
     canDelete() {
@@ -60,7 +168,7 @@ class AccountingApp {
 
         if (list.length === 0) {
             list = [
-                { code: 'UZS', name: 'Uzbekistani Som', symbol: "so'" },
+                { code: 'UZS', name: 'Uzbekistani Som', symbol: "so'm" },
                 { code: 'USD', name: 'US Dollar', symbol: '$' },
                 { code: 'EUR', name: 'Euro', symbol: '€' }
             ];
@@ -157,12 +265,13 @@ class AccountingApp {
 
     getCurrencySymbol(code) {
         const currency = (this.currencies || []).find(c => c.code === code);
-        return currency?.symbol || code;
+        // Eski bazalarda so'm belgisi "so'" bo'lib saqlangan
+        return code === 'UZS' ? "so'm" : (currency?.symbol || code);
     }
 
     formatCurrency(amount, code) {
         const showSymbol = (this.settings && this.settings.showCurrencySymbol) !== false;
-        const currencyText = showSymbol ? this.getCurrencySymbol(code) : (code || "so'");
+        const currencyText = showSymbol ? this.getCurrencySymbol(code) : (code || "so'm");
         return `${this.formatNumber(amount)} ${currencyText}`;
     }
 
@@ -212,7 +321,7 @@ class AccountingApp {
             list.forEach(c => {
                 const item = document.createElement('div');
                 item.className = 'list-item';
-                item.innerHTML = `<strong>${c.code}</strong> — ${c.name} <span style="margin-left:8px;color:#666">${c.symbol || ''}</span>`;
+                item.innerHTML = `<strong>${esc(c.code)}</strong> — ${esc(c.name)} <span style="margin-left:8px;color:#666">${esc(c.symbol || '')}</span>`;
                 container.appendChild(item);
             });
         }
@@ -230,7 +339,7 @@ class AccountingApp {
                 const tbody = document.createElement('tbody');
                 rates.forEach(r => {
                     const tr = document.createElement('tr');
-                    tr.innerHTML = `<td>${r.from_currency || r.from}</td><td>${r.to_currency || r.to}</td><td>${r.rate}</td><td>${r.date}</td>`;
+                    tr.innerHTML = `<td>${esc(r.from_currency || r.from)}</td><td>${esc(r.to_currency || r.to)}</td><td>${esc(r.rate)}</td><td>${esc(r.date)}</td>`;
                     tbody.appendChild(tr);
                 });
                 table.appendChild(tbody);
@@ -311,14 +420,7 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
-        this.showMainApp();
-        this.setupEventListeners();
-        this.updateUserDisplay();
-        await this.updateHeaderOrgName();
-        await this.loadCurrencies();
-        await this.loadDashboard();
-        await this.updateClientDropdowns();
-        await this.updateSupplierDropdowns();
+        await this.startApp();
     }
 
     async handleBootstrapRegister(e) {
@@ -345,14 +447,7 @@ class AccountingApp {
         }
 
         document.getElementById('loginModal').classList.remove('active');
-        this.showMainApp();
-        this.setupEventListeners();
-        this.updateUserDisplay();
-        await this.updateHeaderOrgName();
-        await this.loadCurrencies();
-        await this.loadDashboard();
-        await this.updateClientDropdowns();
-        await this.updateSupplierDropdowns();
+        await this.startApp();
     }
 
     showMainApp() {
@@ -364,7 +459,7 @@ class AccountingApp {
             const userDisplay = document.getElementById('userDisplay');
             const logoutBtn = document.getElementById('logoutBtn');
             if (userDisplay) {
-                userDisplay.innerHTML = `👤 ${this.currentUser.name} (${this.currentUser.role})`;
+                userDisplay.innerHTML = `👤 ${esc(this.currentUser.name)} (${esc(this.currentUser.roleName || this.currentUser.role)})`;
             }
             if (logoutBtn) {
                 logoutBtn.addEventListener('click', () => this.handleLogout());
@@ -390,6 +485,58 @@ class AccountingApp {
         document.getElementById('clientForm').addEventListener('submit', (e) => this.handleAddClient(e));
         document.getElementById('supplierForm').addEventListener('submit', (e) => this.handleAddSupplier(e));
         document.getElementById('transactionForm').addEventListener('submit', (e) => this.handleAddTransaction(e));
+        document.getElementById('barcodeListBtn').addEventListener('click', () => this.openBarcodes());
+        document.getElementById('barcodeSource').addEventListener('change', () => this.loadBarcodeRows());
+        document.getElementById('barcodeSearch').addEventListener('input', () => this.filterBarcodeRows());
+        document.getElementById('barcodeAll').addEventListener('change', (e) => {
+            document.querySelectorAll('#barcodeTableBody tr').forEach(tr => {
+                if (tr.style.display !== 'none') tr.querySelector('input[type=checkbox]').checked = e.target.checked;
+            });
+        });
+        document.getElementById('barcodePrintBtn').addEventListener('click', () => this.previewBarcodes());
+        document.getElementById('prodReportForm').addEventListener('submit', (e) => { e.preventDefault(); this.loadProductionReport(); });
+        document.getElementById('prodReportExcelBtn').addEventListener('click', () => this.exportProductionReport());
+        document.getElementById('prodReportPrintBtn').addEventListener('click', () => this.printProductionReport());
+        document.getElementById('stageDefect').addEventListener('focus', () => this.loadDefectReasons());
+        document.getElementById('setupTemplateBtn').addEventListener('click', () => XLSX.writeFile(setupImport.template(), "Boshlangich_malumot.xlsx"));
+        document.getElementById('setupImportBtn').addEventListener('click', () => document.getElementById('setupImportInput').click());
+        document.getElementById('setupImportInput').addEventListener('change', (e) => this.importSetup(e));
+        document.getElementById('bankImportBtn').addEventListener('click', () => this.confirmBankImport());
+        // Uzun variant tanlov maydoniga sig'maydi, ostida to'liq chiqadi
+        document.getElementById('bankImportBody').addEventListener('change', (e) => {
+            e.target.parentElement.querySelector('small').textContent = e.target.selectedOptions[0].text;
+        });
+        document.getElementById('warrantySerial').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') this.lookupWarranty();
+        });
+        document.getElementById('warrantyLookupBtn').addEventListener('click', () => this.lookupWarranty());
+        document.getElementById('warrantyForm').addEventListener('submit', (e) => this.handleAddClaim(e));
+        document.getElementById('warrantySearch').addEventListener('input', () => this.renderClaims());
+        document.getElementById('warrantyFilter').addEventListener('change', () => this.renderClaims());
+        document.getElementById('warrantyPartAddBtn').addEventListener('click', () => this.addWarrantyPart());
+        document.getElementById('warrantyResult').addEventListener('change', () => this.toggleWarrantyParts());
+        document.getElementById('warrantyCloseForm').addEventListener('submit', (e) => this.handleCloseClaim(e));
+        this.onScan('movementScan', (code) => this.scanMovement(code));
+        this.onScan('orderScan', (code) => this.scanOrder(code));
+        document.getElementById('productForm').addEventListener('keydown', (e) => {
+            // Skaner koddan keyin Enter yuboradi - yarim to'ldirilgan forma saqlanib ketmasin
+            if (e.key === 'Enter' && e.target.id === 'productBarcode') e.preventDefault();
+        });
+        document.getElementById('stageTests').addEventListener('input', () => this.checkTests());
+        document.getElementById('qualityPrintBtn').addEventListener('click', () => this.printQualityDocument());
+        document.getElementById('purchaseExportBtn').addEventListener('click', () => this.exportPurchaseList());
+        document.getElementById('orderForm').addEventListener('submit', (e) => this.handleAddOrder(e));
+        document.getElementById('orderRows').addEventListener('input', () => this.updateOrderTotal());
+        document.getElementById('addOrderRowBtn').addEventListener('click', () => this.addOrderRow());
+        document.getElementById('saleSearch').addEventListener('input', () => this.renderSales());
+        document.getElementById('saleFilter').addEventListener('change', () => this.renderSales());
+        document.getElementById('saleInvoiceForm').addEventListener('submit', (e) => this.handleSaleInvoice(e));
+        document.getElementById('salePaymentForm').addEventListener('submit', (e) => this.handleSalePayment(e));
+        document.getElementById('saleDeliveryForm').addEventListener('submit', (e) => this.handleSaleDelivery(e));
+        document.getElementById('saleCancelBtn').addEventListener('click', () => this.cancelSalePart('sale'));
+        document.getElementById('userForm').addEventListener('submit', (e) => this.handleAddUser(e));
+        document.getElementById('passwordForm').addEventListener('submit', (e) => this.handlePasswordSubmit(e));
+        document.getElementById('changePasswordBtn').addEventListener('click', () => this.openPasswordModal());
         document.getElementById('settingsForm').addEventListener('submit', (e) => this.handleSaveSettings(e));
         // Currency admin forms (if present)
         if (document.getElementById('currencyForm')) {
@@ -419,11 +566,8 @@ class AccountingApp {
         document.getElementById('supplierSearch')?.addEventListener('input', () => this.displaySuppliers());
 
         // Modal close buttons
-        document.querySelectorAll('.close').forEach(closeBtn => {
-            closeBtn.addEventListener('click', () => {
-                document.getElementById('addProductModal').style.display = 'none';
-                document.getElementById('stockMovementModal').style.display = 'none';
-            });
+        document.querySelectorAll('.close:not(#confirmModalClose)').forEach(closeBtn => {
+            closeBtn.addEventListener('click', () => { closeBtn.closest('.modal').style.display = 'none'; });
         });
 
         // Close modals when clicking outside
@@ -444,10 +588,10 @@ class AccountingApp {
                 document.getElementById('confirmModalCancel').click();
                 return;
             }
-            ['addProductModal', 'stockMovementModal'].forEach(id => {
-                const modal = document.getElementById(id);
-                if (modal && modal.style.display === 'block') modal.style.display = 'none';
-            });
+            // Hujjat oynasi dona yoki savdo oynasi ustida ochiladi - avval u yopiladi
+            const opened = ['qualityModal', 'addProductModal', 'stockMovementModal', 'unitModal', 'passwordModal', 'saleModal', 'barcodeModal', 'warrantyModal', 'bankImportModal']
+                .map(id => document.getElementById(id)).find(modal => modal.style.display === 'block');
+            if (opened) opened.style.display = 'none';
         });
 
         // Transaction filters
@@ -467,6 +611,12 @@ class AccountingApp {
 
         // Production actions
         document.getElementById('productionForm').addEventListener('submit', (e) => this.handleAddProductionOrder(e));
+        document.getElementById('unitForm').addEventListener('submit', (e) => this.handleAddUnits(e));
+        document.getElementById('unitMonth').addEventListener('change', () => this.loadUnitSummary());
+        document.getElementById('unitSearch').addEventListener('input', () => this.renderUnits());
+        document.getElementById('unitStatusFilter').addEventListener('change', () => this.renderUnits());
+        document.getElementById('stageForm').addEventListener('submit', (e) => this.handleStageSubmit(e));
+        document.getElementById('stageResult').addEventListener('change', () => this.toggleDefectField());
         document.getElementById('addMaterialRowBtn').addEventListener('click', () => this.addProductionMaterialRow());
         document.getElementById('productionRecipeSelect').addEventListener('change', () => this.applySelectedRecipe());
         document.getElementById('loadRecipeBtn').addEventListener('click', () => this.applySelectedRecipe());
@@ -562,6 +712,7 @@ class AccountingApp {
     }
 
     switchTab(tabName) {
+        if (!this.allowedTabs().includes(tabName)) return;
         // Hide all tabs
         document.querySelectorAll('.tab-content').forEach(tab => {
             tab.classList.remove('active');
@@ -602,6 +753,12 @@ class AccountingApp {
             return this.displaySuppliers();
         } else if (tabName === 'transactions') {
             return this.displayTransactions();
+        } else if (tabName === 'orders') {
+            return this.loadOrders();
+        } else if (tabName === 'prodreport') {
+            return this.loadProductionReport();
+        } else if (tabName === 'warranty') {
+            return this.loadWarranty();
         } else if (tabName === 'sales') {
             return this.loadSales();
         } else if (tabName === 'payroll') {
@@ -617,6 +774,240 @@ class AccountingApp {
         } else if (tabName === 'activity') {
             return this.loadActivityLog();
         }
+    }
+
+    // SAVDO: buyurtma -> sotuv -> to'lov -> yetkazish
+    async loadOrders() {
+        [this.sales, this.saleProducts, this.settings] = await Promise.all([api.getSales(), api.getProducts(), api.getSettings()]);
+        const clients = await api.getClients();
+        const select = document.getElementById('orderClient');
+        const current = select.value;
+        select.innerHTML = '<option value="">-- Tanlang --</option>'
+            + clients.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+        select.value = current;
+        if (!document.getElementById('orderDate').value) document.getElementById('orderDate').value = this.today();
+        if (!document.querySelector('#orderRows .material-row')) this.addOrderRow();
+        this.updateOrderTotal();
+        this.renderSales();
+    }
+
+    today() {
+        const d = new Date();
+        return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    }
+
+    addOrderRow() {
+        const row = document.createElement('div');
+        row.className = 'material-row';
+        row.innerHTML = `
+            <div class="form-grid material-row-grid">
+                <div><label>Mahsulot:</label><select class="order-product" required>
+                    <option value="">-- Tanlang --</option>
+                    ${this.saleProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (qoldiq ${esc(p.stock || 0)} ${esc(p.unit || '')})</option>`).join('')}
+                </select></div>
+                <div><label>Miqdor:</label><input type="number" class="order-quantity" min="0" step="any" value="1" required></div>
+                <div><label>Narxi (QQSsiz, so'm):</label><input type="number" class="order-price" min="0" step="any" required></div>
+                <div class="material-row-actions"><button type="button" class="btn btn-danger">O'chirish</button></div>
+            </div>`;
+        row.querySelector('.order-product').addEventListener('change', (e) => {
+            const product = this.saleProducts.find(p => p.id === e.target.value);
+            row.querySelector('.order-price').value = (product && product.sellingPrice) || '';
+            this.updateOrderTotal();
+        });
+        row.querySelector('button').addEventListener('click', () => {
+            row.remove();
+            if (!document.querySelector('#orderRows .material-row')) this.addOrderRow();
+            this.updateOrderTotal();
+        });
+        document.getElementById('orderRows').appendChild(row);
+    }
+
+    orderLines() {
+        return [...document.querySelectorAll('#orderRows .material-row')].map(row => ({
+            productId: row.querySelector('.order-product').value,
+            quantity: row.querySelector('.order-quantity').value,
+            price: row.querySelector('.order-price').value
+        }));
+    }
+
+    updateOrderTotal() {
+        const subtotal = this.orderLines().reduce((sum, l) => sum + (parseFloat(l.quantity) || 0) * (parseFloat(l.price) || 0), 0);
+        const vatRate = this.settings.taxRegime === 'soddalashtirilgan' ? 0 : parseFloat(this.settings.taxVAT) || 0;
+        document.getElementById('orderTotal').textContent =
+            `${this.formatNumber(subtotal)} + QQS ${vatRate}% = ${this.formatNumber(subtotal * (1 + vatRate / 100))} so'm`;
+    }
+
+    async handleAddOrder(e) {
+        e.preventDefault();
+        let sale;
+        try {
+            sale = await this.withLoading(document.getElementById('orderSubmitBtn'), () => api.addSale({
+                clientId: document.getElementById('orderClient').value,
+                date: document.getElementById('orderDate').value,
+                dueDate: document.getElementById('orderDueDate').value,
+                description: document.getElementById('orderDescription').value.trim(),
+                lineItems: this.orderLines()
+            }));
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('orderForm').reset();
+        document.getElementById('orderRows').innerHTML = '';
+        await this.loadOrders();
+        this.showMessage(`${sale.number} ochildi`, 'success');
+        await this.openSale(sale.id);
+    }
+
+    saleStatus(sale) {
+        return { open: '🟡 Buyurtma', sold: '📦 Sotildi, yetkazilmagan', delivered: '✅ Yetkazildi' }[sale.status];
+    }
+
+    renderSales() {
+        const inBase = (s) => s.remaining * s.rate;
+        const sold = this.sales.filter(s => s.status !== 'open');
+        document.getElementById('salesOpenCount').textContent = this.sales.length - sold.length;
+        document.getElementById('salesDebt').textContent = this.formatNumber(sold.reduce((sum, s) => sum + inBase(s), 0));
+        document.getElementById('salesUndelivered').textContent = this.sales.filter(s => s.status === 'sold').length;
+
+        const search = document.getElementById('saleSearch').value.trim().toLowerCase();
+        const filter = document.getElementById('saleFilter').value;
+        const rows = this.sales.filter(s => (!filter || (filter === 'debt' ? s.status !== 'open' && s.remaining > 0 : s.status === filter))
+            && (!search || [s.number, s.invoice?.number, s.clientName, ...s.lineItems.flatMap(l => l.serials || [])]
+                .some(v => String(v || '').toLowerCase().includes(search))));
+        document.getElementById('salesTableBody').innerHTML = rows.map(s => {
+            const late = s.status === 'open' && s.dueDate && s.dueDate < this.today();
+            return `
+                <tr>
+                    <td><strong>${esc(s.number)}</strong>${s.invoice && s.orderId ? `<br><small>${esc(s.invoice.number)}</small>` : ''}</td>
+                    <td>${esc(s.clientName || '-')}</td>
+                    <td>${esc(String(s.date).split('T')[0])}${s.status === 'open' && s.dueDate ? `<br><small>${late ? '⚠️ muddati o\'tgan: ' : 'muddat: '}${esc(s.dueDate)}</small>` : ''}</td>
+                    <td>${esc(this.formatCurrency(s.total, s.currency))}</td>
+                    <td>${esc(this.formatCurrency(s.paid, s.currency))}</td>
+                    <td>${s.remaining > 0 ? `<strong>${esc(this.formatCurrency(s.remaining, s.currency))}</strong>` : '0'}</td>
+                    <td>${this.saleStatus(s)}${s.material?.shortages.length ? '<br><small>⚠️ material yetmaydi</small>' : ''}</td>
+                    <td><button class="btn btn-secondary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.openSale('${esc(s.id)}')">Ochish</button></td>
+                </tr>`;
+        }).join('') || '<tr><td colspan="8" class="empty-state">Savdo yo\'q</td></tr>';
+    }
+
+    async openSale(id) {
+        try {
+            this.renderSale(await api.getSaleById(id));
+        } catch (err) {
+            this.showMessage(err.message, 'error');
+            return;
+        }
+        document.getElementById('saleModal').style.display = 'block';
+    }
+
+    renderSale(sale) {
+        this.currentSale = sale;
+        const money = (v) => esc(this.formatCurrency(v, sale.currency));
+        const show = (elementId, visible) => { document.getElementById(elementId).style.display = visible ? '' : 'none'; };
+        document.getElementById('saleModalTitle').textContent = `${sale.number} — ${sale.clientName || 'Mijozsiz'}`;
+        document.getElementById('saleInfo').innerHTML = `
+            <p>${this.saleStatus(sale)}${sale.invoice ? ` · ${esc(sale.invoice.number)}, ${esc(String(sale.invoice.date).split('T')[0])}` : ''}</p>
+            ${sale.description ? `<p>${esc(sale.description)}</p>` : ''}
+            ${sale.material?.toProduce.length ? `<p>🏭 Ishlab chiqarish kerak: ${esc(this.materialText(sale.material.toProduce))}</p>` : ''}
+            ${sale.material?.shortages.length ? `<p>⚠️ <strong>Sotib olish kerak:</strong> ${esc(this.materialText(sale.material.shortages))}</p>`
+                : (sale.material?.toProduce.length ? '<p>✅ Material yetarli va band qilindi</p>' : '')}
+            ${sale.invoice?.deliveredAt ? `<p>Yetkazildi: ${esc([sale.invoice.deliveredAt.split('T')[0], sale.invoice.deliveryAddress, sale.invoice.deliveredTo].filter(Boolean).join(', '))}</p>` : ''}
+            <table class="transactions-table">
+                <thead><tr><th>Mahsulot</th><th>Miqdor</th><th>Narxi</th><th>Summa</th></tr></thead>
+                <tbody>${sale.lineItems.map(l => `<tr>
+                    <td>${esc(l.productName)}${(l.serials || []).map(n => `<br><small>${esc(n)}</small> ${this.qualityButtons(n, true)}`).join('')}</td>
+                    <td>${esc(l.quantity)} ${esc(l.unit)}</td><td>${money(l.price)}</td><td>${money(l.quantity * l.price)}</td></tr>`).join('')}</tbody>
+            </table>
+            <p>QQS ${esc(sale.vatRate || 0)}%: ${money(sale.vatAmount || 0)}. Jami: <strong>${money(sale.total)}</strong>.
+               To'langan: ${money(sale.paid)}. Qoldiq: <strong>${money(sale.remaining)}</strong></p>`;
+
+        show('saleInvoiceForm', sale.status === 'open');
+        if (sale.status === 'open') {
+            document.getElementById('saleInvoiceDate').value = this.today();
+            document.getElementById('saleUnits').innerHTML = Object.entries(sale.availableUnits).filter(([, units]) => units.length).map(([productId, units]) => `
+                <div><strong>${esc(sale.lineItems.find(l => l.productId === productId).productName)}: seriya raqamini belgilang</strong>
+                    <div class="sale-units">${units.map(u => `<label><input type="checkbox" value="${esc(u.id)}"> ${esc(u.serial)}</label>`).join('')}</div>
+                </div>`).join('');
+        }
+
+        document.getElementById('salePayments').innerHTML = sale.payments.map(p => `<tr>
+            <td>${esc(String(p.date).split('T')[0])}</td><td>${money(p.amount)}</td><td>${esc(p.description)}</td>
+            <td>${this.canSeeCost() ? `<button class="btn btn-danger" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.cancelSalePart('payment', '${esc(p.id)}')">Bekor qilish</button>` : ''}</td></tr>`).join('')
+            || '<tr><td colspan="4" class="empty-state">To\'lov yo\'q</td></tr>';
+        show('saleUnlinked', sale.unlinked?.length > 0);
+        document.getElementById('saleUnlinkedBody').innerHTML = (sale.unlinked || []).map(t => `<tr>
+            <td>${esc(String(t.date).split('T')[0])}</td><td>${money(t.amount)}</td><td>${t.type === 'income' ? 'Daromad' : 'Avans'}: ${esc(t.description)}</td>
+            <td><button class="btn btn-primary" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;" onclick="app.linkPayment('${esc(t.id)}')">Bog'lash</button></td></tr>`).join('');
+        show('salePaymentForm', sale.remaining > 0);
+        document.getElementById('salePaymentForm').reset();
+        document.getElementById('salePaymentAmount').value = sale.remaining;
+        document.getElementById('salePaymentDate').value = this.today();
+
+        show('saleDeliveryForm', sale.status === 'sold');
+        document.getElementById('saleDeliveryForm').reset();
+        document.getElementById('saleDeliveryDate').value = this.today();
+
+        const cancelBtn = document.getElementById('saleCancelBtn');
+        cancelBtn.style.display = this.canDelete() ? '' : 'none';
+        cancelBtn.textContent = sale.invoice ? 'Sotuvni bekor qilish' : 'Buyurtmani bekor qilish';
+    }
+
+    // Savdo oynasidagi amal: bajaradi, oynani va ro'yxatni yangilaydi
+    async saleAction(action, message) {
+        const { id } = this.currentSale;
+        try {
+            await action(id);
+        } catch (err) {
+            // Yetishmagan mahsulotlar ro'yxati uzun bo'lishi mumkin
+            await this.alertDialog(err.message, 'Bajarilmadi');
+            return false;
+        }
+        await this.loadOrders();
+        this.showMessage(message, 'success');
+        if (this.sales.some(s => s.id === id)) await this.openSale(id);
+        else document.getElementById('saleModal').style.display = 'none';
+        return true;
+    }
+
+    handleSaleInvoice(e) {
+        e.preventDefault();
+        const unitIds = [...document.querySelectorAll('#saleUnits input:checked')].map(i => i.value);
+        const date = document.getElementById('saleInvoiceDate').value;
+        return this.withLoading(document.getElementById('saleInvoiceBtn'),
+            () => this.saleAction((id) => api.invoiceSale(id, { date, unitIds }), 'Sotildi, ombordan chiqarildi'));
+    }
+
+    handleSalePayment(e) {
+        e.preventDefault();
+        const value = (name) => document.getElementById(`salePayment${name}`).value;
+        const payment = { amount: value('Amount'), date: value('Date'), method: value('Method'), note: value('Note').trim() };
+        return this.withLoading(document.getElementById('salePaymentBtn'),
+            () => this.saleAction((id) => api.addSalePayment(id, payment), 'To\'lov yozildi'));
+    }
+
+    handleSaleDelivery(e) {
+        e.preventDefault();
+        const value = (name) => document.getElementById(`saleDelivery${name}`).value.trim();
+        const data = { date: value('Date'), address: value('Address'), receiver: value('Receiver') };
+        return this.withLoading(document.getElementById('saleDeliveryBtn'),
+            () => this.saleAction((id) => api.deliverSale(id, data), 'Yetkazildi deb belgilandi'));
+    }
+
+    async cancelSalePart(part, paymentId) {
+        const sale = this.currentSale;
+        const kind = part === 'payment' ? 'payment' : (sale.invoice ? 'invoice' : 'order');
+        const question = {
+            payment: 'To\'lov bekor qilinsinmi?',
+            invoice: 'Sotuv bekor qilinsinmi? Mahsulot omborga qaytadi.',
+            order: 'Buyurtma bekor qilinsinmi?'
+        }[kind];
+        if (!(await this.confirmDialog(question))) return;
+        await this.saleAction(() => ({
+            payment: () => api.deleteTransaction(paymentId),
+            invoice: () => api.deleteInvoice(sale.invoice.id),
+            order: () => api.deleteSale(sale.id)
+        })[kind](), 'Bekor qilindi');
     }
 
     // DOCUMENTS (Hujjatlar)
@@ -724,9 +1115,9 @@ class AccountingApp {
             const whenStr = isNaN(when.getTime()) ? r.createdAt : when.toLocaleString('uz-UZ');
             row.innerHTML = `
                 <td>${whenStr}</td>
-                <td>${r.displayName || r.username || 'Noma\'lum'}</td>
+                <td>${esc(r.displayName || r.username || 'Noma\'lum')}</td>
                 <td>${this.activityActionLabel(r.method)}</td>
-                <td>${r.description || ''}</td>
+                <td>${esc(r.description || '')}</td>
             `;
             tbody.appendChild(row);
         });
@@ -857,7 +1248,8 @@ class AccountingApp {
         if (invoice) {
             items = (invoice.lineItems || []).map(li => {
                 const product = productMap.get(li.productId);
-                return { name: product ? product.name : li.productId, quantity: li.quantity, price: li.price };
+                const serials = li.serials ? ` (seriya raqami: ${li.serials.join(', ')})` : '';
+                return { name: (product ? product.name : li.productId) + serials, quantity: li.quantity, price: li.price };
             });
             currency = invoice.currency;
             if (!effectiveClient && invoice.clientId) effectiveClient = await api.getClientById(invoice.clientId).catch(() => null);
@@ -874,7 +1266,8 @@ class AccountingApp {
             number,
             items,
             currency,
-            vatRate: (this.settings && this.settings.taxVAT) || 12,
+            vatRate: invoice ? invoice.vatRate : (this.settings && this.settings.taxVAT) || 12,
+            totals: invoice ? { vatAmount: invoice.vatAmount || 0, total: invoice.total } : null,
             subject: document.getElementById('docContractSubject')?.value.trim(),
             amount: parseFloat(contractAmountField?.value) || parseFloat(cashAmountField?.value) || 0,
             term: document.getElementById('docContractTerm')?.value.trim(),
@@ -934,7 +1327,7 @@ class AccountingApp {
             partyType === 'supplier' ? t.supplierId === partyId : t.clientId === partyId
         );
 
-        // Mijoz uchun: 'income' — mijozning bizga qarzi (Debet), 'expense' — mijozdan olingan to'lov (Kredit)
+        // Mijoz uchun: 'income' — mijozning bizga qarzi (Debet), 'payment' — mijozdan olingan to'lov (Kredit)
         // Yetkazib beruvchi uchun: 'expense' — bizning unga qarzimiz (Debet), 'income' — unga qilingan to'lov (Kredit)
         const toDebitCredit = (t) => {
             const isDebit = partyType === 'supplier' ? t.type === 'expense' : t.type === 'income';
@@ -990,7 +1383,7 @@ class AccountingApp {
         if (this.currentTab !== 'documents') {
             await this.switchTab('documents');
         }
-        document.getElementById('documentPreview').innerHTML = doc.html;
+        document.getElementById('documentPreview').innerHTML = documentManager.sanitize(doc.html);
         const previewSection = document.getElementById('documentPreviewSection');
         previewSection.style.display = '';
         previewSection.scrollIntoView({ behavior: 'smooth' });
@@ -1053,8 +1446,8 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${emp.name}</h4>
-                <p><strong>Lavozim:</strong> ${emp.position || '-'} </p>
+                <h4>${esc(emp.name)}</h4>
+                <p><strong>Lavozim:</strong> ${esc(emp.position || '-')} </p>
                 <p><strong>Oyma-oy maosh:</strong> ${this.formatNumber(emp.salary)} so'm</p>
                 <div class="list-item-actions">
                     <button class="btn btn-danger" onclick="app.deleteEmployee('${emp.id}')">O'chirish</button>
@@ -1117,8 +1510,8 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(r.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${emp ? emp.name : 'Noma\'lum'}</td>
-                <td>${r.period}</td>
+                <td>${esc(emp ? emp.name : 'Noma\'lum')}</td>
+                <td>${esc(r.period)}</td>
                 <td>${this.formatNumber(r.gross)} so'm</td>
                 <td>${this.formatNumber((r.deductions || 0) + (r.tax || 0))} so'm</td>
                 <td><strong>${this.formatNumber(r.net)} so'm</strong></td>
@@ -1175,7 +1568,7 @@ class AccountingApp {
     }
 
     async deletePayrollRecord(id) {
-        if (!this.canDelete()) {
+        if (!this.canSeeCost()) {
             this.showMessage('Faqat menejeri va administratorlar o\'chira oladi', 'error');
             return;
         }
@@ -1209,6 +1602,13 @@ class AccountingApp {
         await this.displayRecentTransactions();
     }
 
+    transactionType(trans) {
+        return {
+            income: { label: 'Daromad', color: '#10b981' },
+            payment: { label: 'Mijoz to\'lovi', color: '#0e7490' }
+        }[trans.type] || { label: 'Chiqim', color: '#ef4444' };
+    }
+
     async displayRecentTransactions() {
         const all = await api.getTransactions();
         const recent = all.slice(0, 5);
@@ -1224,12 +1624,12 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(trans.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${trans.description}</td>
-                <td><span style="background: ${trans.type === 'income' ? '#10b981' : '#ef4444'}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">
-                    ${trans.type === 'income' ? 'Daromad' : 'Chiqim'}
+                <td>${esc(trans.description)}</td>
+                <td><span style="background: ${this.transactionType(trans).color}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">
+                    ${this.transactionType(trans).label}
                 </span></td>
                 <td>
-                    <strong>${this.formatNumber(trans.amount)}${trans.currency ? ' ' + trans.currency : ' so\'m'}</strong>
+                    <strong>${this.formatNumber(trans.amount)}${trans.currency ? ' ' + esc(trans.currency) : ' so\'m'}</strong>
                     ${trans.amount_base ? `<div style="font-size:0.85rem;color:#666;">(${this.formatNumber(trans.amount_base)} so'm bazada)</div>` : ''}
                 </td>
             `;
@@ -1291,7 +1691,7 @@ class AccountingApp {
             const detail = `Boshlanish: ${this.formatNumber(p.opening)} | Debet: ${this.formatNumber(p.debit)} | Kredit: ${this.formatNumber(p.credit)}`;
             return `
                 <div class="balance-chart-row" title="${detail}">
-                    <div class="balance-chart-label">${p.name}</div>
+                    <div class="balance-chart-label">${esc(p.name)}</div>
                     <div class="balance-chart-track">
                         <div class="balance-chart-bar ${cls}" style="width:${pct}%"></div>
                     </div>
@@ -1419,12 +1819,12 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${client.name}</h4>
-                <p><strong>STIR:</strong> ${client.stir || 'Belgilanmagan'}</p>
-                <p><strong>Xisob raqami:</strong> ${client.bankAccount || 'Belgilanmagan'}</p>
-                <p><strong>MFO:</strong> ${client.mfo || 'Belgilanmagan'}</p>
-                <p><strong>Telefon:</strong> ${client.phone || 'Belgilanmagan'}</p>
-                <p><strong>Manzil:</strong> ${client.address || 'Belgilanmagan'}</p>
+                <h4>${esc(client.name)}</h4>
+                <p><strong>STIR:</strong> ${esc(client.stir || 'Belgilanmagan')}</p>
+                <p><strong>Xisob raqami:</strong> ${esc(client.bankAccount || 'Belgilanmagan')}</p>
+                <p><strong>MFO:</strong> ${esc(client.mfo || 'Belgilanmagan')}</p>
+                <p><strong>Telefon:</strong> ${esc(client.phone || 'Belgilanmagan')}</p>
+                <p><strong>Manzil:</strong> ${esc(client.address || 'Belgilanmagan')}</p>
                 <div class="list-item-actions">
                     <button class="btn btn-secondary" onclick="app.editClient('${client.id}')">Tahrirlash</button>
                     <button class="btn btn-danger" onclick="app.deleteClient('${client.id}')">O'chirish</button>
@@ -1548,13 +1948,13 @@ class AccountingApp {
             const item = document.createElement('div');
             item.className = 'list-item';
             item.innerHTML = `
-                <h4>${supplier.name}</h4>
-                <p><strong>STIR:</strong> ${supplier.stir || 'Belgilanmagan'}</p>
-                <p><strong>Xisob raqami:</strong> ${supplier.bankAccount || 'Belgilanmagan'}</p>
-                <p><strong>MFO:</strong> ${supplier.mfo || 'Belgilanmagan'}</p>
-                <p><strong>Telefon:</strong> ${supplier.phone || 'Belgilanmagan'}</p>
-                <p><strong>Mahsulot turi:</strong> ${this.getProductTypeLabel(supplier.productType)}</p>
-                <p><strong>Manzil:</strong> ${supplier.address || 'Belgilanmagan'}</p>
+                <h4>${esc(supplier.name)}</h4>
+                <p><strong>STIR:</strong> ${esc(supplier.stir || 'Belgilanmagan')}</p>
+                <p><strong>Xisob raqami:</strong> ${esc(supplier.bankAccount || 'Belgilanmagan')}</p>
+                <p><strong>MFO:</strong> ${esc(supplier.mfo || 'Belgilanmagan')}</p>
+                <p><strong>Telefon:</strong> ${esc(supplier.phone || 'Belgilanmagan')}</p>
+                <p><strong>Mahsulot turi:</strong> ${esc(this.getProductTypeLabel(supplier.productType))}</p>
+                <p><strong>Manzil:</strong> ${esc(supplier.address || 'Belgilanmagan')}</p>
                 <div class="list-item-actions">
                     <button class="btn btn-secondary" onclick="app.editSupplier('${supplier.id}')">Tahrirlash</button>
                     <button class="btn btn-danger" onclick="app.deleteSupplier('${supplier.id}')">O'chirish</button>
@@ -1628,13 +2028,304 @@ class AccountingApp {
         await this.loadRecipeManagement();
         await this.displayProductionOrders();
         await this.updateProductionCostPreview();
+        document.getElementById('unitForm').reset();
+        document.getElementById('unitDate').value = today;
+        document.getElementById('unitMonth').value ||= today.slice(0, 7);
+        await this.loadUnits();
+    }
+
+    // SERIYALI ISHLAB CHIQARISH (seriya raqami, 8 bosqich)
+    async loadUnits() {
+        const [units, stages, products] = await Promise.all([
+            api.getProductionUnits(), api.getProductionStages(), api.getProducts()
+        ]);
+        this.units = units;
+        this.stages = stages;
+        this.unitProductNames = new Map(products.map(p => [p.id, p.name]));
+        this.renderUnits();
+        await this.loadProductionDemand();
+        await this.loadUnitSummary();
+    }
+
+    async loadProductionDemand() {
+        const { toProduce } = await api.getMaterialPlan();
+        document.getElementById('demandSection').style.display = toProduce.length ? '' : 'none';
+        document.getElementById('demandTableBody').innerHTML = toProduce.map(p => `
+            <tr>
+                <td>${esc(p.name)}</td>
+                <td><strong>${esc(p.quantity)} ${esc(p.unit)}</strong></td>
+                <td>${esc(p.dueDate || '-')}</td>
+                <td>${esc(p.orders.join(', '))}</td>
+                <td>${p.missing.length ? `⚠️ Yetmaydi: ${esc(this.materialText(p.missing))}` : '✅ Band qilingan'}</td>
+            </tr>`).join('');
+    }
+
+    materialText(items) {
+        return items.map(m => `${m.name} ${m.quantity} ${m.unit}`.trim()).join(', ');
+    }
+
+    // Tannarx faqat menejer va administratorga ko'rinadi (server ham boshqalarga bermaydi)
+    async loadUnitSummary() {
+        const section = document.getElementById('unitSummarySection');
+        const month = document.getElementById('unitMonth').value;
+        section.style.display = this.canSeeCost() ? '' : 'none';
+        if (!this.canSeeCost() || !month) return;
+        const s = await api.getProductionSummary(month);
+        const money = (v) => `${this.formatNumber(v)} so'm`;
+        document.getElementById('unitSummary').innerHTML = `
+            <p><strong>Tayyor:</strong> ${s.done} dona</p>
+            <p><strong>Yaroqsiz:</strong> ${s.scrapped} dona (${s.scrapRate.toFixed(1)}%), yo'qotish ${money(s.scrapLoss)}</p>
+            <p><strong>O'rtacha mehnat:</strong> ${s.avgHours.toFixed(1)} soat (norma ${this.stages.reduce((t, x) => t + x.normHours, 0)})</p>
+            <p><strong>Bir dona o'rtacha tannarxi:</strong> ${money(s.avgCost)}</p>
+            ${s.scrapLoss > 0 && s.done > 0 ? `<p><strong>Yaroqsiz donalar yo'qotishi bilan:</strong> ${money(s.avgCostWithScrap)}</p>` : ''}`;
+    }
+
+    renderUnitCost(cost) {
+        const section = document.getElementById('unitCostSection');
+        section.style.display = cost ? '' : 'none';
+        if (!cost) return;
+        const rows = [['Material', 'material'], ['Ish haqi (ijtimoiy soliq bilan)', 'labor'], ['Elektr', 'energy'],
+            ['Brak (qayta ishlash)', 'defect'], ['Umumiy xarajat ulushi', 'overhead'], ['Jami', 'total']];
+        const fmt = (v) => this.formatNumber(v);
+        document.getElementById('unitCostBody').innerHTML = rows.map(([label, key]) => {
+            const cell = (v) => (key === 'total' ? `<strong>${v}</strong>` : v);
+            return `<tr><td>${cell(label)}</td><td>${cell(fmt(cost.planned[key]))}</td><td>${cell(fmt(cost.actual[key]))}</td></tr>`;
+        }).join('') + `<tr><td>Soat</td><td>${cost.planned.hours}</td><td>${Math.round(cost.actual.hours * 100) / 100}</td></tr>`;
+    }
+
+    renderUnits() {
+        const search = document.getElementById('unitSearch').value.trim().toLowerCase();
+        const status = document.getElementById('unitStatusFilter').value;
+        const nameOf = (u) => this.unitProductNames.get(u.productId) || 'Noma\'lum';
+        const rows = (this.units || []).filter(u => (!status || u.status === status)
+            && (!search || `${u.serial} ${nameOf(u)} ${u.description || ''}`.toLowerCase().includes(search)));
+
+        const tbody = document.getElementById('unitTableBody');
+        if (rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Bu holatda dona yo\'q</td></tr>';
+            return;
+        }
+        const btn = 'style="padding: 0.4rem 0.8rem; font-size: 0.8rem;"';
+        tbody.innerHTML = rows.map(u => {
+            const stage = this.stages[u.currentStage - 1];
+            const label = u.status === 'done' ? (u.sold ? '🛒 Sotilgan' : '✅ Tayyor')
+                : `${u.status === 'scrapped' ? '❌ Yaroqsiz: ' : ''}${u.currentStage}/${this.stages.length} ${stage.name}`;
+            return `
+                <tr>
+                    <td><strong>${esc(u.serial)}</strong>${u.description ? `<br><small>${esc(u.description)}</small>` : ''}</td>
+                    <td>${esc(nameOf(u))}</td>
+                    <td>${new Date(u.date).toLocaleDateString('uz-UZ')}</td>
+                    <td>${esc(label)}</td>
+                    <td>${this.formatNumber(u.materialCost || 0)} so'm</td>
+                    <td>
+                        <button class="btn btn-secondary" ${btn} onclick="app.openUnit('${u.id}')">${u.status === 'in_progress' ? 'Bosqich' : 'Tarix'}</button>
+                        ${u.status === 'in_progress' ? `<button class="btn btn-danger" ${btn} onclick="app.cancelUnit('${u.id}')">Bekor qilish</button>` : ''}
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    async handleAddUnits(e) {
+        e.preventDefault();
+        let units;
+        try {
+            units = await this.withLoading(document.getElementById('unitSubmitBtn'), () => api.addProductionUnits({
+                recipeId: document.getElementById('unitRecipe').value,
+                quantity: document.getElementById('unitQuantity').value,
+                date: document.getElementById('unitDate').value,
+                description: document.getElementById('unitDescription').value.trim()
+            }));
+        } catch (err) {
+            // Yetishmagan materiallar ro'yxati uzun bo'lishi mumkin - 3 soniyalik xabar o'rniga oyna
+            await this.alertDialog(err.message, 'Ishga tushirib bo\'lmadi');
+            return;
+        }
+        const serials = units.map(u => u.serial);
+        await this.loadProduction();
+        this.showMessage(`Ishga tushirildi: ${serials[0]}${serials.length > 1 ? ` – ${serials[serials.length - 1]}` : ''}`, 'success');
+    }
+
+    async openUnit(unitId) {
+        let unit, employees;
+        try {
+            [unit, employees] = await Promise.all([api.getProductionUnit(unitId), api.getEmployees()]);
+        } catch (err) {
+            this.showMessage('Donani ochishda xato: ' + err.message, 'error');
+            return;
+        }
+        this.openedUnit = unit;
+        document.getElementById('unitModalTitle').textContent = `${unit.serial} — ${this.unitProductNames.get(unit.productId) || 'Noma\'lum'}`;
+
+        const form = document.getElementById('stageForm');
+        form.style.display = unit.status === 'in_progress' ? '' : 'none';
+        if (unit.status === 'in_progress') {
+            const stage = this.stages[unit.currentStage - 1];
+            form.reset();
+            this.autoDefect = '';
+            document.getElementById('stageFormTitle').textContent = `${stage.stage}-bosqich: ${stage.name} (norma ${stage.normHours} soat)`;
+            document.getElementById('stageEmployee').innerHTML =
+                `<option value="">${employees.length ? '-- Tanlang --' : 'Avval xodim qo\'shing'}</option>` +
+                employees.map(emp => `<option value="${emp.id}">${esc(emp.name)}${emp.position ? ` (${esc(emp.position)})` : ''}</option>`).join('');
+            this.toggleDefectField();
+        }
+
+        this.renderTestFields(unit);
+        document.getElementById('unitDocuments').innerHTML = unit.log.some(l => l.result === 'pass' && l.tests.length) ? this.qualityButtons(unit.serial) : '';
+        this.renderUnitCost(unit.cost);
+
+        const results = { pass: '✅ Bajarildi', rework: '🔁 Brak', scrap: '❌ Yaroqsiz' };
+        document.getElementById('unitLogBody').innerHTML = unit.log.length === 0
+            ? '<tr><td colspan="5" class="empty-state">Hali yozuv yo\'q</td></tr>'
+            : unit.log.map(l => `
+                <tr>
+                    <td>${new Date(l.createdAt).toLocaleString('uz-UZ')}</td>
+                    <td>${l.stage}. ${esc(this.stages[l.stage - 1].name)}</td>
+                    <td>${esc(l.employeeName)}</td>
+                    <td>${l.hours === null ? '' : l.hours}</td>
+                    <td>${results[l.result]}${l.defectReason ? `: ${esc(l.defectReason)}` : ''}${l.note ? `<br><small>${esc(l.note)}</small>` : ''}${l.tests.map(t => `<br><small>${t.passed ? '✅' : '❌'} ${esc(t.name)}: ${esc(documentManager.testValue(t))}</small>`).join('')}</td>
+                </tr>`).join('');
+        document.getElementById('unitModal').style.display = 'block';
+    }
+
+    // SIFAT: sinov maydonlari (me'yorlar serverdan keladi, yakuniy tekshiruv ham serverda)
+    renderTestFields(unit) {
+        const stage = this.stages[unit.currentStage - 1];
+        this.stageTests = (unit.status === 'in_progress' && stage.tests) || [];
+        const field = (t) => {
+            const limit = t.equals !== undefined ? `aniq ${t.equals}` : (t.max !== undefined ? `≤ ${t.max}` : `≥ ${t.min}`);
+            const id = `test_${t.key}`;
+            const input = t.yes
+                ? `<select id="${id}"><option value="">-- Tanlang --</option><option value="true">Ha, tovush yo'q</option><option value="false">Tovush bor</option></select>`
+                : `<input type="number" id="${id}" min="0" step="any">`;
+            return `<div><label for="${id}">${esc(t.name)}<br><small>${esc(t.label)}${t.yes ? '' : `, ${esc(t.unit)} (${esc(limit)}${t.perTonUnit ? ` ${esc(t.perTonUnit)}` : ''}${t.optional ? ', ixtiyoriy' : ''})`} <span id="${id}_mark"></span></small></label>${input}</div>`;
+        };
+        document.getElementById('stageTests').innerHTML = this.stageTests.length
+            ? `<h4>Sinov natijalari</h4><div class="form-grid">${this.stageTests.map(field).join('')}</div>` : '';
+    }
+
+    readTests() {
+        return Object.fromEntries(this.stageTests.map(t => {
+            const { value } = document.getElementById(`test_${t.key}`);
+            return [t.key, t.yes && value ? value === 'true' : value];
+        }));
+    }
+
+    // Me'yordan chetdagi sinovlarni belgilaydi va natijani "Brak"ka o'tkazadi
+    checkTests() {
+        const values = this.readTests();
+        const failed = this.stageTests.filter(t => {
+            const mark = document.getElementById(`test_${t.key}_mark`);
+            mark.textContent = '';
+            if (values[t.key] === '') return false;
+            let value = values[t.key];
+            if (!t.yes) {
+                value = parseFloat(value);
+                if (t.perTon) {
+                    const mass = parseFloat(values[t.perTon]);
+                    if (!(mass > 0)) return false;
+                    value = value * 1000 / mass;
+                }
+            }
+            const passed = t.yes ? value : !((t.max !== undefined && value > t.max + 1e-9) || (t.min !== undefined && value < t.min)
+                || (t.equals !== undefined && value !== t.equals));
+            mark.textContent = `${passed ? '✅' : '❌'}${t.perTon ? ` ${Math.round(value * 100) / 100} ${t.perTonUnit}` : ''}`;
+            return !passed;
+        });
+        const result = document.getElementById('stageResult');
+        const defect = document.getElementById('stageDefect');
+        const auto = failed.length ? `Sinovdan o'tmadi: ${failed.map(t => `${t.name} (${t.label.toLowerCase()})`).join('; ')}` : '';
+        const untouched = defect.value === '' || defect.value === this.autoDefect;
+        if (failed.length && result.value === 'pass') result.value = 'rework';
+        // Xato yozilgan qiymat tuzatilsa, avtomatik qo'yilgan "Brak" ham qaytariladi
+        if (!failed.length && this.autoDefect && untouched && result.value === 'rework') result.value = 'pass';
+        if (untouched) defect.value = auto;
+        this.autoDefect = auto;
+        this.toggleDefectField();
+    }
+
+    qualityButtons(serial, sold = false) {
+        const button = (type, label) => `<button type="button" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.openQualityDocument('${type}', '${esc(serial)}')">${label}</button>`;
+        return `${button('test-report', '📋 Bayonnoma')} ${button('passport', '📘 Pasport')}${sold ? ` ${button('warranty-card', '🛡️ Kafolat taloni')}` : ''}`;
+    }
+
+    async openQualityDocument(type, serial) {
+        try {
+            const [unit, companyInfo] = await Promise.all([
+                type === 'warranty-card' ? api.getWarrantyUnit(serial) : api.getQuality(serial), api.getCompanyInfo()]);
+            this.showPrintPreview(documentManager.build(type, { unit, company: this.companyInfoToDocCompany(companyInfo) }),
+                `${{ passport: 'Pasport', 'test-report': 'Bayonnoma', 'warranty-card': 'Kafolat' }[type]}_${serial}`);
+        } catch (err) {
+            await this.alertDialog(err.message, 'Hujjat ochilmadi');
+        }
+    }
+
+    // Brauzer PDF fayl nomini sahifa sarlavhasidan oladi
+    printQualityDocument() {
+        const title = document.title;
+        document.title = this.qualityFileName;
+        window.print();
+        document.title = title;
+    }
+
+    toggleDefectField() {
+        const isDefect = document.getElementById('stageResult').value !== 'pass';
+        document.getElementById('stageDefectGroup').style.display = isDefect ? '' : 'none';
+        document.getElementById('stageDefect').required = isDefect;
+    }
+
+    async handleStageSubmit(e) {
+        e.preventDefault();
+        const unit = this.openedUnit;
+        const result = document.getElementById('stageResult').value;
+        if (result === 'scrap' && !(await this.confirmDialog(`${unit.serial} yaroqsiz deb yopiladi. Sarflangan material omborga qaytmaydi. Davom etilsinmi?`))) return;
+
+        let updated;
+        try {
+            updated = await this.withLoading(document.getElementById('stageSubmitBtn'), () => api.recordProductionStage(unit.id, {
+                stage: unit.currentStage, result,
+                employeeId: document.getElementById('stageEmployee').value,
+                hours: document.getElementById('stageHours').value,
+                defectReason: document.getElementById('stageDefect').value,
+                note: document.getElementById('stageNote').value.trim(),
+                ...(this.stageTests.length && { tests: this.readTests() })
+            }));
+        } catch (err) {
+            await this.alertDialog(err.message, 'Bosqich saqlanmadi');
+            return;
+        }
+
+        if (updated.status === 'in_progress') {
+            await this.loadUnits();
+            await this.openUnit(unit.id);
+            this.showMessage(result === 'pass' ? `${unit.currentStage}-bosqich yopildi` : 'Brak qayd etildi', 'success');
+        } else {
+            document.getElementById('unitModal').style.display = 'none';
+            await this.loadProduction();
+            this.showMessage(updated.status === 'done' ? `${unit.serial} tayyor, omborga qo'shildi` : `${unit.serial} yaroqsiz deb yopildi`, 'success');
+        }
+    }
+
+    async cancelUnit(unitId) {
+        if (!this.canDelete()) {
+            this.showMessage('Faqat menejer va administratorlar bekor qila oladi', 'error');
+            return;
+        }
+        if (!(await this.confirmDialog('Dona bekor qilinadi va materiali omborga qaytadi. Davom etilsinmi?'))) return;
+        try {
+            await api.deleteProductionUnit(unitId);
+        } catch (err) {
+            this.showMessage('Bekor qilishda xato: ' + err.message, 'error');
+            return;
+        }
+        await this.loadProduction();
+        this.showMessage('Dona bekor qilindi, material omborga qaytdi', 'success');
     }
 
     async updateProductionDropdowns() {
         const products = await api.getProducts();
 
         const productionSelect = document.getElementById('productionProduct');
-        const recipeSelect = document.getElementById('productionRecipeSelect');
+        const recipeSelects = [document.getElementById('productionRecipeSelect'), document.getElementById('unitRecipe')];
         const recipeProductSelect = document.getElementById('recipeProductSelect');
 
         [productionSelect, recipeProductSelect].forEach(select => {
@@ -1650,10 +2341,10 @@ class AccountingApp {
             select.value = currentValue;
         });
 
-        if (recipeSelect) {
+        const recipes = await api.getProductionRecipes();
+        for (const recipeSelect of recipeSelects) {
             const currentValue = recipeSelect.value;
             recipeSelect.innerHTML = '<option value="">-- Tanlang --</option>';
-            const recipes = await api.getProductionRecipes();
             recipes.forEach(recipe => {
                 const option = document.createElement('option');
                 option.value = recipe.id;
@@ -1723,7 +2414,7 @@ class AccountingApp {
     }
 
     async loadRecipeIntoProductionForm(recipe) {
-        const producedQuantity = parseInt(document.getElementById('productionQuantity').value, 10) || 1;
+        const producedQuantity = parseFloat(document.getElementById('productionQuantity').value) || 1;
         const container = document.getElementById('materialUsageRows');
         container.innerHTML = '';
 
@@ -1735,7 +2426,7 @@ class AccountingApp {
         for (const material of recipe.materials) {
             await this.addProductionMaterialRow({
                 productId: material.productId,
-                quantity: material.qtyPerUnit * producedQuantity
+                quantity: Math.round(material.qtyPerUnit * producedQuantity * 1e6) / 1e6
             });
         }
 
@@ -1779,7 +2470,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Miqdor:</label>
-                    <input type="number" class="material-quantity" min="1" value="${item.quantity || 1}" required>
+                    <input type="number" class="material-quantity" min="0" step="any" value="${esc(item.quantity || 1)}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -1820,7 +2511,7 @@ class AccountingApp {
                 </div>
                 <div>
                     <label>Bir birlik uchun miqdor:</label>
-                    <input type="number" class="recipe-material-quantity" min="1" value="${item.quantity || 1}" required>
+                    <input type="number" class="recipe-material-quantity" min="0" step="any" value="${esc(item.quantity || 1)}" required>
                 </div>
                 <div class="material-row-actions">
                     <button type="button" class="btn btn-danger remove-material-row">O'chirish</button>
@@ -1900,13 +2591,13 @@ class AccountingApp {
             const finishedProduct = products.find(p => p.id === recipe.finishedProductId);
             const materialSummary = recipe.materials.map(item => {
                 const product = products.find(p => p.id === item.productId);
-                return `${product ? product.name : 'Noma\'lum'} (${item.qtyPerUnit})`;
+                return `${esc(product ? product.name : 'Noma\'lum')} (${esc(item.qtyPerUnit)})`;
             }).join(', ');
 
             const row = document.createElement('tr');
             row.innerHTML = `
-                <td>${finishedProduct ? finishedProduct.name : 'Noma\'lum'}</td>
-                <td>${recipe.name}</td>
+                <td>${esc(finishedProduct ? finishedProduct.name : 'Noma\'lum')}</td>
+                <td>${esc(recipe.name)}</td>
                 <td>${materialSummary}</td>
                 <td>
                     <button class="btn btn-danger" onclick="app.deleteProductionRecipe('${recipe.id}')" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">O'chirish</button>
@@ -1939,7 +2630,7 @@ class AccountingApp {
         e.preventDefault();
 
         const finishedProductId = document.getElementById('productionProduct').value;
-        const producedQuantity = parseInt(document.getElementById('productionQuantity').value, 10);
+        const producedQuantity = parseFloat(document.getElementById('productionQuantity').value);
         const date = document.getElementById('productionDate').value;
         const description = document.getElementById('productionDescription').value;
         const rows = Array.from(document.querySelectorAll('#materialUsageRows .material-row'));
@@ -1957,7 +2648,7 @@ class AccountingApp {
         const materials = [];
         for (const row of rows) {
             const productId = row.querySelector('.material-product-select').value;
-            const quantity = parseInt(row.querySelector('.material-quantity').value, 10);
+            const quantity = parseFloat(row.querySelector('.material-quantity').value);
             if (!productId || !quantity || quantity <= 0) {
                 this.showMessage('Iltimos, material va miqdorni to\'g\'ri belgilang', 'error');
                 return;
@@ -2010,14 +2701,14 @@ class AccountingApp {
             const costTitle = overhead > 0 ? `shundan bilvosita xarajat: ${this.formatNumber(overhead)} so'm` : '';
             const materialSummary = order.materials.map(item => {
                 const product = productMap.get(item.productId);
-                return `${product ? product.name : 'Noma\'lum'} (${item.quantity})`;
+                return `${esc(product ? product.name : 'Noma\'lum')} (${esc(item.quantity)})`;
             }).join(', ');
 
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td>${new Date(order.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${productName}</td>
-                <td>${order.producedQuantity}</td>
+                <td title="${esc(order.description)}">${esc(productName)}</td>
+                <td>${esc(order.producedQuantity)}</td>
                 <td>${materialSummary}</td>
                 <td title="${costTitle}"><strong>${this.formatNumber(cost)} so'm</strong></td>
                 <td>
@@ -2093,32 +2784,37 @@ class AccountingApp {
         return { clientMap, supplierMap };
     }
 
-    renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage) {
+    // Minglab qatorni birdaniga chizish brauzerni qotiradi: 200 tadan chiqariladi, qolgani tugma bilan
+    renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage, start = 0) {
+        const end = start + 200;
         const tbody = document.getElementById('transactionsTableBody');
-        tbody.innerHTML = '';
+        if (start === 0) tbody.innerHTML = '';
+        const more = document.getElementById('transactionsMoreBtn');
+        more.style.display = transactions.length > end ? '' : 'none';
+        more.textContent = `Yana ko'rsatish (${Math.min(end, transactions.length)} / ${transactions.length})`;
+        more.onclick = () => this.renderTransactionRows(transactions, clientMap, supplierMap, emptyMessage, end);
 
         if (transactions.length === 0) {
             tbody.innerHTML = `<tr><td colspan="7" class="empty-state">${emptyMessage}</td></tr>`;
             return;
         }
 
-        transactions.forEach(trans => {
+        transactions.slice(start, end).forEach(trans => {
             const client = clientMap.get(trans.clientId);
             const supplier = supplierMap.get(trans.supplierId);
             const row = document.createElement('tr');
 
-            const typeLabel = trans.type === 'income' ? 'Daromad' : 'Chiqim';
-            const typeColor = trans.type === 'income' ? '#10b981' : '#ef4444';
+            const { label: typeLabel, color: typeColor } = this.transactionType(trans);
             const amountDisplay = trans.currency ? this.formatCurrency(trans.amount, trans.currency) : `${this.formatNumber(trans.amount)} so'm`;
             const baseDisplay = trans.amount_base ? `<div style="font-size:0.8rem;color:#666;">(${this.formatNumber(trans.amount_base)} so'm bazada)</div>` : '';
 
             row.innerHTML = `
                 <td>${new Date(trans.date).toLocaleDateString('uz-UZ')}</td>
-                <td>${client ? client.name : 'Noma\'lum'}</td>
-                <td>${supplier ? supplier.name : '-'}</td>
-                <td>${this.getCategoryLabel(trans.category)}</td>
+                <td>${esc(client ? client.name : 'Noma\'lum')}</td>
+                <td>${esc(supplier ? supplier.name : '-')}</td>
+                <td>${esc(this.getCategoryLabel(trans.category))}</td>
                 <td><span style="background: ${typeColor}; color: white; padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem;">${typeLabel}</span></td>
-                <td><strong>${amountDisplay}</strong>${baseDisplay}</td>
+                <td><strong>${esc(amountDisplay)}</strong>${baseDisplay}</td>
                 <td>
                     <button class="btn btn-danger" onclick="app.deleteTransaction('${trans.id}')" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">O'chirish</button>
                 </td>
@@ -2169,7 +2865,7 @@ class AccountingApp {
     }
 
     async deleteTransaction(transId) {
-        if (!this.canDelete()) {
+        if (!this.canSeeCost()) {
             this.showMessage('Faqat menejeri va administratorlar o\'chira oladi', 'error');
             return;
         }
@@ -2265,10 +2961,10 @@ class AccountingApp {
             const meta = this.docExchangeStatusMeta(status);
             const row = document.createElement('tr');
             row.innerHTML = `
-                <td>${this.docExchangeTypeIcon(doc.type)} ${documentManager.typeLabels[doc.type] || doc.type}</td>
-                <td>${doc.number}</td>
+                <td>${this.docExchangeTypeIcon(doc.type)} ${esc(documentManager.typeLabels[doc.type] || doc.type)}</td>
+                <td>${esc(doc.number)}</td>
                 <td>${documentManager.formatDate(doc.date)}</td>
-                <td>${partyName}</td>
+                <td>${esc(partyName)}</td>
                 <td>
                     <select class="doc-status-select ${meta.cls}" onchange="app.updateDocumentStatus('${doc.id}', this.value)">
                         <option value="created" ${status === 'created' ? 'selected' : ''}>Yaratildi</option>
@@ -2422,7 +3118,7 @@ class AccountingApp {
             const percentage = totalIncome > 0 ? ((amount / totalIncome) * 100).toFixed(2) : 0;
             html += `
                 <tr>
-                    <td>${this.getCategoryLabel(cat)}</td>
+                    <td>${esc(this.getCategoryLabel(cat))}</td>
                     <td>${this.formatNumber(amount)} so'm</td>
                     <td>${percentage}%</td>
                 </tr>
@@ -2447,7 +3143,7 @@ class AccountingApp {
             const percentage = totalExpense > 0 ? ((amount / totalExpense) * 100).toFixed(2) : 0;
             html += `
                 <tr>
-                    <td>${this.getCategoryLabel(cat)}</td>
+                    <td>${esc(this.getCategoryLabel(cat))}</td>
                     <td>${this.formatNumber(amount)} so'm</td>
                     <td>${percentage}%</td>
                 </tr>
@@ -2495,8 +3191,8 @@ class AccountingApp {
             html += `
                 <tr>
                     <td>${new Date(order.date).toLocaleDateString('uz-UZ')}</td>
-                    <td>${product ? product.name : 'Noma\'lum'}</td>
-                    <td>${order.producedQuantity}</td>
+                    <td>${esc(product ? product.name : 'Noma\'lum')}</td>
+                    <td>${esc(order.producedQuantity)}</td>
                     <td>${this.formatNumber(order.productionCost || 0)} so'm</td>
                 </tr>
             `;
@@ -2573,8 +3269,8 @@ class AccountingApp {
             const balance = acc.nature === 'credit' ? (l.credit - l.debit) : (l.debit - l.credit);
             html += `
                 <tr>
-                    <td>${code}</td>
-                    <td>${acc.name}</td>
+                    <td>${esc(code)}</td>
+                    <td>${esc(acc.name)}</td>
                     <td>${this.formatNumber(l.debit)} so'm</td>
                     <td>${this.formatNumber(l.credit)} so'm</td>
                     <td><strong>${this.formatNumber(balance)} so'm</strong></td>
@@ -2811,6 +3507,11 @@ class AccountingApp {
         document.getElementById('taxSSV').value = settings.taxSSV;
         document.getElementById('taxNDFL').value = settings.taxNDFL;
         document.getElementById('productionMarkup').value = settings.productionMarkup ?? 20;
+        document.getElementById('electricityPrice').value = settings.electricityPrice ?? 0;
+        document.getElementById('monthlyHours').value = settings.monthlyHours ?? 160;
+        document.getElementById('unitOverhead').value = settings.unitOverhead ?? 0;
+        document.getElementById('warrantyMonths').value = settings.warrantyMonths;
+        document.getElementById('passportSpecs').value = settings.passportSpecs;
         document.getElementById('autoCalculateTax').checked = settings.autoCalculateTax;
         document.getElementById('notifications').checked = settings.notifications;
         document.getElementById('showCurrencySymbol').checked = settings.showCurrencySymbol !== false;
@@ -2843,6 +3544,11 @@ class AccountingApp {
             taxSSV: parseFloat(document.getElementById('taxSSV').value),
             taxNDFL: parseFloat(document.getElementById('taxNDFL').value),
             productionMarkup: parseFloat(document.getElementById('productionMarkup').value) || 0,
+            electricityPrice: parseFloat(document.getElementById('electricityPrice').value) || 0,
+            monthlyHours: parseFloat(document.getElementById('monthlyHours').value) || 160,
+            unitOverhead: parseFloat(document.getElementById('unitOverhead').value) || 0,
+            warrantyMonths: parseInt(document.getElementById('warrantyMonths').value, 10) || 12,
+            passportSpecs: document.getElementById('passportSpecs').value.trim(),
             autoCalculateTax: document.getElementById('autoCalculateTax').checked,
             notifications: document.getElementById('notifications').checked,
             defaultCurrency: document.getElementById('defaultCurrency')?.value || 'UZS',
@@ -2861,18 +3567,7 @@ class AccountingApp {
 
     // BACKUP & RESTORE
     async backupData() {
-        const [clients, suppliers, products, transactions, invoices, employees, payrollRecords,
-            productionRecipes, productionOrders, documents, companyInfo, settings, currencies] = await Promise.all([
-            api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-            api.getEmployees(), api.getPayroll(), api.getProductionRecipes(), api.getProductionOrders(),
-            api.getDocuments(), api.getCompanyInfo(), api.getSettings(), api.getCurrencies()
-        ]);
-
-        const data = {
-            clients, suppliers, products, transactions, invoices, employees, payrollRecords,
-            productionRecipes, productionOrders, documents, companyInfo, settings, currencies,
-            exportedAt: new Date().toISOString()
-        };
+        const data = await api.getBackup();
 
         const fileName = `Backup_${new Date().toISOString().split('T')[0]}.json`;
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -2895,7 +3590,7 @@ class AccountingApp {
             e.target.value = '';
             return;
         }
-        if (!(await this.confirmDialog('Fayldagi ma\'lumotlar joriy serverdagi mavjud ma\'lumotlarga QO\'SHILADI (o\'rnini bosmaydi). Davom etilsinmi?'))) {
+        if (!(await this.confirmDialog('DIQQAT: hamma ma\'lumot fayldagi holatga qaytadi. Faylda yo\'q yozuvlar "bekor qilingan" deb belgilanadi. Hozirgi holatning zaxirasi avval avtomatik yuklab olinadi. Davom etilsinmi?'))) {
             e.target.value = '';
             return;
         }
@@ -2905,67 +3600,9 @@ class AccountingApp {
             try {
                 const data = JSON.parse(event.target.result);
 
-                // Eski ID -> yangi (server) ID moslashtiruvchi lug'atlar
-                const productIdMap = new Map();
-                const clientIdMap = new Map();
-                const supplierIdMap = new Map();
-                const employeeIdMap = new Map();
-
-                for (const p of data.products || []) {
-                    const { id: oldId, ...rest } = p;
-                    const created = await api.addProduct(rest);
-                    productIdMap.set(oldId, created.id);
-                    // addProduct har doim stock=0 bilan yaratadi - zahirani zaxiradagi holatga moslashtiramiz
-                    if (p.stock) {
-                        await api.addInventoryMovement({ productId: created.id, type: 'adjust', quantity: p.stock, description: 'Backup\'dan tiklandi' });
-                    }
-                }
-                for (const c of data.clients || []) {
-                    const { id: oldId, ...rest } = c;
-                    const created = await api.addClient(rest);
-                    clientIdMap.set(oldId, created.id);
-                }
-                for (const s of data.suppliers || []) {
-                    const { id: oldId, ...rest } = s;
-                    const created = await api.addSupplier(rest);
-                    supplierIdMap.set(oldId, created.id);
-                }
-                for (const emp of data.employees || []) {
-                    const { id: oldId, ...rest } = emp;
-                    const created = await api.addEmployee(rest);
-                    employeeIdMap.set(oldId, created.id);
-                }
-                for (const t of data.transactions || []) {
-                    await api.addTransaction({
-                        date: t.date, type: t.type, category: t.category, description: t.description,
-                        amount: t.amount, currency: t.currency,
-                        clientId: clientIdMap.get(t.clientId) || '', supplierId: supplierIdMap.get(t.supplierId) || ''
-                    });
-                }
-                for (const inv of data.invoices || []) {
-                    const lineItems = (inv.lineItems || []).map(li => ({ ...li, productId: productIdMap.get(li.productId) || li.productId }));
-                    // Raqam berilmaydi - additiv restore bir xil invoice raqamini takrorlamasligi kerak (server o'zi yangi raqam beradi)
-                    await api.addInvoice({
-                        date: inv.date, description: inv.description, currency: inv.currency,
-                        clientId: clientIdMap.get(inv.clientId) || '', lineItems
-                    });
-                }
-                for (const rec of data.productionRecipes || []) {
-                    const materials = (rec.materials || []).map(m => ({ ...m, productId: productIdMap.get(m.productId) || m.productId }));
-                    await api.addProductionRecipe({ name: rec.name, finishedProductId: productIdMap.get(rec.finishedProductId) || rec.finishedProductId, materials });
-                }
-                for (const order of data.productionOrders || []) {
-                    const materials = (order.materials || []).map(m => ({ ...m, productId: productIdMap.get(m.productId) || m.productId }));
-                    await api.addProductionOrder({
-                        finishedProductId: productIdMap.get(order.finishedProductId) || order.finishedProductId,
-                        producedQuantity: order.producedQuantity, materials, date: order.date, description: order.description
-                    });
-                }
-                for (const doc of data.documents || []) {
-                    await api.addDocument({ type: doc.type, number: doc.number, date: doc.date, clientId: clientIdMap.get(doc.clientId) || '', html: doc.html });
-                }
-                if (data.companyInfo) await api.updateCompanyInfo(data.companyInfo);
-                if (data.settings) await api.updateSettings(data.settings);
+                // Tiklashdan oldingi holat yuklab qo'yiladi - noto'g'ri fayl tanlansa qaytish mumkin
+                await this.backupData();
+                await api.restoreBackup(data);
 
                 this.showMessage('Ma\'lumotlar muvaffaqiyatli qaytarildi. Sahifa yangilanadi...', 'success');
                 setTimeout(() => window.location.reload(), 1200);
@@ -2981,26 +3618,32 @@ class AccountingApp {
             this.showMessage('Faqat administrator barcha ma\'lumotlarni o\'chira oladi', 'error');
             return;
         }
-        if (!(await this.confirmDialog('DIQQAT: bu serverdagi umumiy (barcha foydalanuvchilar ko\'radigan) ma\'lumotlarni butunlay o\'chiradi. Davom etilsinmi?', 'Diqqat!'))) {
+        if (!(await this.confirmDialog('DIQQAT: bu serverdagi umumiy (barcha foydalanuvchilar ko\'radigan) ma\'lumotlarni ro\'yxatlardan olib tashlaydi (bazada "bekor qilingan" belgisi bilan saqlanadi). Davom etilsinmi?', 'Diqqat!'))) {
             return;
         }
-        if (!(await this.confirmDialog('Ishonchingiz komilmi? Bu amalni orqaga qaytarib bo\'lmaydi.', 'Oxirgi tasdiq'))) {
+        if (!(await this.confirmDialog('Ishonchingiz komilmi? Bu amalni ilovadan orqaga qaytarib bo\'lmaydi.', 'Oxirgi tasdiq'))) {
             return;
         }
 
         try {
             const [clients, suppliers, products, transactions, invoices, employees,
-                productionRecipes, productionOrders, documents] = await Promise.all([
+                productionRecipes, productionOrders, documents, units, sales, claims] = await Promise.all([
                 api.getClients(), api.getSuppliers(), api.getProducts(), api.getTransactions(), api.getInvoices(),
-                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments()
+                api.getEmployees(), api.getProductionRecipes(), api.getProductionOrders(), api.getDocuments(), api.getProductionUnits(), api.getSales(), api.getWarrantyClaims()
             ]);
+            await Promise.all(claims.map(w => api.deleteWarrantyClaim(w.id)));
             await Promise.all(documents.map(d => api.deleteDocument(d.id)));
-            await Promise.all(invoices.map(i => api.deleteInvoice(i.id)));
-            await Promise.all(productionOrders.map(o => api.deleteProductionOrder(o.id)));
-            await Promise.all(productionRecipes.map(r => api.deleteProductionRecipe(r.id)));
-            await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
-            await Promise.all(employees.map(e => api.deleteEmployee(e.id)));
+            // Mahsulotlar avval bekor qilinadi - aks holda sotilib ketgan mahsulot buyurtmasini bekor qilib bo'lmaydi
             await Promise.all(products.map(p => api.deleteProduct(p.id)));
+            // To'lovi bor savdo bekor bo'lmaydi, shuning uchun avval tranzaksiyalar
+            await Promise.all(transactions.map(t => api.deleteTransaction(t.id)));
+            await Promise.all(invoices.map(i => api.deleteInvoice(i.id)));
+            await Promise.all(sales.filter(s => s.orderId).map(s => api.deleteSale(s.id)));
+            await Promise.all(productionOrders.map(o => api.deleteProductionOrder(o.id)));
+            // Tayyor donalar o'z buyurtmasi bilan birga bekor bo'ladi
+            await Promise.all(units.filter(u => u.status !== 'done').map(u => api.deleteProductionUnit(u.id)));
+            await Promise.all(productionRecipes.map(r => api.deleteProductionRecipe(r.id)));
+            await Promise.all(employees.map(e => api.deleteEmployee(e.id)));
             await Promise.all(clients.map(c => api.deleteClient(c.id)));
             await Promise.all(suppliers.map(s => api.deleteSupplier(s.id)));
         } catch (err) {
@@ -3048,7 +3691,7 @@ class AccountingApp {
     async exportProductsToExcel() {
         const products = await api.getProducts();
         const rows = products.map(p => ({
-            name: p.name, category: this.getCategoryLabel(p.category), unit: p.unit,
+            name: p.name, category: this.getCategoryLabel(p.category), unit: p.unit, barcode: p.barcode,
             minStock: p.minStock, purchasePrice: p.purchasePrice, sellingPrice: p.sellingPrice,
             default_currency: p.default_currency, stock: p.stock
         }));
@@ -3065,16 +3708,21 @@ class AccountingApp {
             let imported = 0;
             for (const r of rows) {
                 if (!r.name) continue;
-                await api.addProduct({
-                    name: r.name,
-                    category: this.resolveProductCategory(r.category),
-                    unit: r.unit || 'dona',
-                    minStock: r.minStock || 10,
-                    purchasePrice: r.purchasePrice || 0,
-                    sellingPrice: r.sellingPrice || 0,
-                    default_currency: r.default_currency || defaultCurrency
-                });
-                imported++;
+                try {
+                    await api.addProduct({
+                        name: r.name,
+                        category: this.resolveProductCategory(r.category),
+                        unit: r.unit || 'dona',
+                        barcode: r.barcode || '',
+                        minStock: r.minStock || 10,
+                        purchasePrice: r.purchasePrice || 0,
+                        sellingPrice: r.sellingPrice || 0,
+                        default_currency: r.default_currency || defaultCurrency
+                    });
+                    imported++;
+                } catch (err) {
+                    errors.push(`${r.name}: ${err.message}`);
+                }
             }
             await this.loadInventory();
             await this.updateProductDropdowns();
@@ -3168,7 +3816,7 @@ class AccountingApp {
                 docNumber: '',
                 mfo: (party && party.mfo) || '',
                 debit: t.type === 'expense' ? t.amount : '',
-                credit: t.type === 'income' ? t.amount : '',
+                credit: t.type === 'expense' ? '' : t.amount,
                 description: t.description || '',
                 type: t.type,
                 category: t.category
@@ -3220,89 +3868,170 @@ class AccountingApp {
         if (!file) return;
         try {
             const { rows, errors } = await excelManager.readFile('transactions', file);
-            let imported = 0, createdClients = 0, createdSuppliers = 0, updatedParties = 0;
-            let [clients, suppliers] = await Promise.all([api.getClients(), api.getSuppliers()]);
-
+            const [clients, suppliers] = await Promise.all([api.getClients(), api.getSuppliers()]);
+            this.bankParties = { clients, suppliers };
+            const items = [];
             for (const r of rows) {
                 const debit = parseFloat(r.debit) || 0;
                 const credit = parseFloat(r.credit) || 0;
                 if (!r.date || (!debit && !credit)) continue;
 
                 const t = String(r.type || '').toLowerCase();
+                // Savdo to'lovi eksportdan qaytib kelsa daromad bo'lib qolmasin - u Savdo bo'limida kiritiladi
+                if (t === 'payment') continue;
                 let type = null;
                 if (t.includes('income') || t.includes('daromad') || t.includes('xarid')) type = 'income';
                 else if (t.includes('expense') || t.includes('chiqim') || t.includes('xaraj')) type = 'expense';
                 if (!type) type = credit > 0 ? 'income' : 'expense';
 
-                const amount = type === 'income' ? (credit || debit) : (debit || credit);
-                const date = this.parseImportedDate(r.date);
-                const { bankAccount, stir, name } = this.parsePartyInfo(r.partyInfo);
-                const mfo = r.mfo || '';
-
-                let clientId = '', supplierId = '';
-                if (name) {
-                    if (type === 'income') {
-                        let client = (stir && clients.find(c => c.stir && c.stir === stir))
-                            || clients.find(c => (c.name || '').toLowerCase() === name.toLowerCase());
-                        if (!client) {
-                            client = await api.addClient({ name, stir, bankAccount, mfo });
-                            clients.push(client);
-                            createdClients++;
-                        } else if (!client.bankAccount || !client.mfo || !client.stir) {
-                            const updated = await api.updateClient(client.id, {
-                                name: client.name, stir: client.stir || stir,
-                                bankAccount: client.bankAccount || bankAccount, mfo: client.mfo || mfo,
-                                phone: client.phone, address: client.address
-                            });
-                            Object.assign(client, updated);
-                            updatedParties++;
-                        }
-                        clientId = client.id;
-                    } else {
-                        let supplier = (stir && suppliers.find(s => s.stir && s.stir === stir))
-                            || suppliers.find(s => (s.name || '').toLowerCase() === name.toLowerCase());
-                        if (!supplier) {
-                            supplier = await api.addSupplier({ name, stir, bankAccount, mfo });
-                            suppliers.push(supplier);
-                            createdSuppliers++;
-                        } else if (!supplier.bankAccount || !supplier.mfo || !supplier.stir) {
-                            const updated = await api.updateSupplier(supplier.id, {
-                                name: supplier.name, stir: supplier.stir || stir,
-                                bankAccount: supplier.bankAccount || bankAccount, mfo: supplier.mfo || mfo,
-                                phone: supplier.phone, address: supplier.address, productType: supplier.productType
-                            });
-                            Object.assign(supplier, updated);
-                            updatedParties++;
-                        }
-                        supplierId = supplier.id;
-                    }
-                }
-
+                const party = { ...this.parsePartyInfo(r.partyInfo), mfo: r.mfo || '' };
                 const purpose = r.description || '';
-                const description = r.docNumber ? (purpose ? `№${r.docNumber} — ${purpose}` : `№${r.docNumber}`) : purpose;
-
-                await api.addTransaction({
-                    date, clientId, supplierId, type,
-                    category: this.resolveTransactionCategory(r.category),
-                    amount, description
+                const found = party.name && this.findBankParty(type === 'income' ? clients : suppliers, party);
+                items.push({
+                    partyInfo: party,
+                    row: {
+                        type, date: this.parseImportedDate(r.date), amount: Math.abs(type === 'income' ? (credit || debit) : (debit || credit)),
+                        clientId: type === 'income' && found ? found.id : '', supplierId: type === 'expense' && found ? found.id : '',
+                        party: party.stir || party.bankAccount || party.name, docNumber: r.docNumber || '',
+                        category: this.resolveTransactionCategory(r.category),
+                        description: r.docNumber ? (purpose ? `№${r.docNumber} — ${purpose}` : `№${r.docNumber}`) : purpose
+                    }
                 });
-                imported++;
             }
-
-            await this.displayTransactions();
-            await this.loadDashboard();
-            await this.updateClientDropdowns();
-            await this.updateSupplierDropdowns();
-
-            let msg = `Tranzaksiyalar: ${imported} ta qator import qilindi`;
-            if (createdClients) msg += `, ${createdClients} ta yangi mijoz avtomatik yaratildi`;
-            if (updatedParties) msg += `, ${updatedParties} ta kontragent rekvizitlari to'ldirildi`;
-            if (createdSuppliers) msg += `, ${createdSuppliers} ta yangi yetkazib beruvchi avtomatik yaratildi`;
-            this.reportImportResult('Tranzaksiyalar', imported, errors, msg);
+            if (!items.length) {
+                this.reportImportResult('Tranzaksiyalar', 0, errors);
+            } else {
+                const matches = await api.matchBankRows(items.map(i => i.row));
+                this.bankItems = items.map((item, i) => ({ ...item, match: matches[i] }));
+                this.bankErrors = errors;
+                this.renderBankImport();
+                document.getElementById('bankImportModal').style.display = 'block';
+            }
         } catch (err) {
-            this.showMessage('Import xatosi: ' + err.message, 'error');
+            await this.alertDialog(err.message, 'Import xatosi');
         }
         e.target.value = '';
+    }
+
+    findBankParty(list, { stir, name }) {
+        return (stir && list.find(p => p.stir && p.stir === stir)) || list.find(p => (p.name || '').toLowerCase() === name.toLowerCase());
+    }
+
+    // Har bir kirim uchun tanlov. Birinchi variant - dasturning taklifi.
+    bankChoices({ row, match, partyInfo }) {
+        const money = (v) => `${this.formatNumber(v)} so'm`;
+        const choices = [];
+        const advance = (rest) => (rest > 0 ? `, ortgani avans: ${money(rest)}` : '');
+        if (match.payment) choices.push({ label: `Savdoda yozilgan (${match.payment.date}), qayta yozilmasin`, choice: 'payment', paymentId: match.payment.id });
+        if (match.allocations.length) {
+            choices.push({ label: `Savdoga: ${match.allocations.map(a => `${a.number} ${money(a.amount)}`).join(' + ')}${advance(match.rest)}`, choice: 'sales', saleIds: match.allocations.map(a => a.id) });
+        }
+        const only = match.allocations.length === 1 && match.allocations[0].id;
+        match.sales.filter(s => s.id !== only).forEach(s => choices.push({
+            label: `Faqat ${s.number} (qoldiq ${money(s.remaining)})${advance(Math.max(0, row.amount - s.remaining))}`, choice: 'sales', saleIds: [s.id] }));
+        choices.push({ label: 'Daromad (savdoga aloqasi yo\'q)', choice: 'other' });
+        if (partyInfo.name) choices.push({ label: 'Mijoz avansi (savdosi hali yo\'q)', choice: 'advance' });
+        choices.push({ label: 'Yozilmasin', choice: 'skip' });
+        return choices;
+    }
+
+    renderBankImport() {
+        const fresh = this.bankItems.filter(i => !i.match.duplicate);
+        const count = (type) => fresh.filter(i => i.row.type === type).length;
+        document.getElementById('bankImportSummary').textContent =
+            `Kirim: ${count('income')} ta, chiqim: ${count('expense')} ta. Avval yuklangan (o'tkazib yuboriladi): ${this.bankItems.length - fresh.length} ta.`
+            + (this.bankErrors.length ? ` Faylda ${this.bankErrors.length} ta xato qator bor.` : '');
+        const rows = this.bankItems.map((item, i) => ({ item, i })).filter(({ item }) => !item.match.duplicate && item.row.type === 'income');
+        document.getElementById('bankImportTable').style.display = rows.length ? '' : 'none';
+        document.getElementById('bankImportBody').innerHTML = rows.map(({ item, i }) => `
+            <tr>
+                <td style="white-space: nowrap;">${esc(item.row.date)}</td>
+                <td>${esc(item.partyInfo.name || '-')}${item.partyInfo.name && !item.row.clientId ? '<br><small>yangi mijoz</small>' : ''}</td>
+                <td><strong>${this.formatNumber(item.row.amount)}</strong></td>
+                <td><small>${esc(item.row.description)}</small></td>
+                <td><select data-index="${i}" aria-label="Nima qilinsin" style="max-width: 20rem;">${this.bankChoices(item).map((c, n) => `<option value="${n}">${esc(c.label)}</option>`).join('')}</select><br><small>${esc(this.bankChoices(item)[0].label)}</small></td>
+            </tr>`).join('');
+        document.getElementById('bankImportBtn').disabled = fresh.length === 0;
+    }
+
+    // Kontragentni topadi, bo'lmasa ochadi; bo'sh rekvizitlarini to'ldiradi
+    async ensureBankParty({ row, partyInfo }, stats) {
+        if (!partyInfo.name) return;
+        const { bankAccount, stir, name, mfo } = partyInfo;
+        const income = row.type === 'income';
+        const list = income ? this.bankParties.clients : this.bankParties.suppliers;
+        let party = this.findBankParty(list, partyInfo);
+        if (!party) {
+            party = await (income ? api.addClient({ name, stir, bankAccount, mfo }) : api.addSupplier({ name, stir, bankAccount, mfo }));
+            list.push(party);
+            stats.created++;
+        } else if ((!party.bankAccount && bankAccount) || (!party.mfo && mfo) || (!party.stir && stir)) {
+            const data = {
+                ...party, stir: party.stir || stir, bankAccount: party.bankAccount || bankAccount, mfo: party.mfo || mfo
+            };
+            Object.assign(party, await (income ? api.updateClient(party.id, data) : api.updateSupplier(party.id, data)));
+            stats.updated++;
+        }
+        row[income ? 'clientId' : 'supplierId'] = party.id;
+    }
+
+    async confirmBankImport() {
+        const stats = { created: 0, updated: 0 };
+        let done;
+        try {
+            done = await this.withLoading(document.getElementById('bankImportBtn'), async () => {
+                const rows = [];
+                for (const [i, item] of this.bankItems.entries()) {
+                    let choice = { choice: 'other' };
+                    if (!item.match.duplicate && item.row.type === 'income') {
+                        choice = this.bankChoices(item)[document.querySelector(`#bankImportBody select[data-index="${i}"]`).value];
+                    }
+                    if (choice.choice === 'skip') continue;
+                    if (!item.match.duplicate) await this.ensureBankParty(item, stats);
+                    // Takror qatorlar ham yuboriladi: server ularni o'zi tanib o'tkazib yuboradi
+                    rows.push({ ...item.row, ...choice });
+                }
+                return rows.length ? api.importBankRows(rows) : { sales: 0, advance: 0, matched: 0, other: 0, duplicates: 0 };
+            });
+        } catch (err) {
+            await this.alertDialog(`${err.message}. Faylni qayta yuklashingiz mumkin: yozilgan qatorlar takrorlanmaydi.`, 'Import xatosi');
+            return;
+        }
+        document.getElementById('bankImportModal').style.display = 'none';
+        await this.displayTransactions();
+        await this.loadDashboard();
+        await this.updateClientDropdowns();
+        await this.updateSupplierDropdowns();
+        const parts = [[done.sales, 'savdoga bog\'landi'], [done.advance, 'avans'], [done.matched, 'avval yozilgan to\'lov'], [done.other, 'daromad/chiqim'],
+            [done.duplicates, 'takror o\'tkazildi'], [stats.created, 'yangi kontragent'], [stats.updated, 'kontragent to\'ldirildi']];
+        const imported = done.sales + done.advance + done.matched + done.other;
+        this.reportImportResult('Bank', imported, this.bankErrors, `Bank ko'chirmasi: ${parts.filter(([n]) => n).map(([n, label]) => `${n} ta ${label}`).join(', ') || 'hech narsa yozilmadi'}`);
+    }
+
+    async importSetup(e) {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+            const { data, errors } = setupImport.parse(XLSX.read(await file.arrayBuffer()));
+            if (errors.length) {
+                await this.alertDialog(`Hech narsa yozilmadi. Faylni to'g'rilab, qayta yuklang: ${errors.slice(0, 12).join('; ')}${errors.length > 12 ? ` va yana ${errors.length - 12} ta` : ''}`, 'Fayl to\'liq emas');
+                return;
+            }
+            const cost = data.materials.reduce((sum, m) => sum + m.norm * m.price, 0);
+            const question = `${data.materials.length} ta material, ${data.employees.length} ta xodim. Bitta "${data.settings.productName}" uchun material: ${this.formatNumber(cost)} so'm. Kiritilsinmi?`;
+            if (!(await this.confirmDialog(question))) return;
+            const done = await this.withLoading(document.getElementById('setupImportBtn'), () => setupImport.apply(api, data));
+            await this.loadSettings();
+            await this.alertDialog(`Kiritildi: ${done.materials} ta material, ${done.employees} ta xodim, retsept va sozlamalar.`
+                + (done.kept.length ? ` Avvaldan bor, qoldiq va narxiga tegilmadi: ${done.kept.join(', ')}.` : ''), 'Tayyor');
+        } catch (err) {
+            await this.alertDialog(`${err.message}. Faylni qayta yuklashingiz mumkin, yozilganlari ikkilanmaydi.`, 'Import xatosi');
+        }
+    }
+
+    linkPayment(transactionId) {
+        return this.saleAction((id) => api.linkSalePayment(id, transactionId), 'Tushum savdoga bog\'landi');
     }
 
     // Employees
@@ -3413,6 +4142,8 @@ class AccountingApp {
         let product = products.find(p => (p.name || '').trim().toLowerCase() === norm);
 
         if (direction === 'client') {
+            // Oldingi qatorlar qoldiqni o'zgartirgan bo'lishi mumkin - joriy qoldiqni serverdan olamiz
+            if (product) Object.assign(product, await api.getProductById(product.id));
             const available = product ? (parseFloat(product.stock) || 0) : 0;
             const shortfall = item.quantity - available;
 
@@ -3619,6 +4350,387 @@ class AccountingApp {
         await this.updateInventoryStats();
         await this.displayProducts();
         await this.updateProductDropdowns();
+        await this.loadPurchaseList();
+    }
+
+    // Ochiq buyurtmalarga yetmayotgan material
+    async loadPurchaseList() {
+        if (!['admin', 'manager', 'storekeeper', 'accountant'].includes(this.currentUser.role)) return;
+        const { purchase } = await api.getMaterialPlan();
+        this.purchaseList = purchase;
+        document.getElementById('purchaseSection').style.display = purchase.length ? '' : 'none';
+        document.getElementById('purchaseTableBody').innerHTML = purchase.map(p => `
+            <tr>
+                <td>${esc(p.name)}</td>
+                <td>${esc(p.required)} ${esc(p.unit)}</td>
+                <td>${esc(p.stock)} ${esc(p.unit)}</td>
+                <td><strong>${esc(p.quantity)} ${esc(p.unit)}</strong></td>
+                <td>${p.purchasePrice ? `${this.formatNumber(p.quantity * p.purchasePrice)} so'm` : 'narx kiritilmagan'}</td>
+                <td>${esc(p.orders.join(', '))}</td>
+            </tr>`).join('');
+        document.getElementById('purchaseTotal').textContent =
+            this.formatNumber(purchase.reduce((sum, p) => sum + p.quantity * p.purchasePrice, 0));
+    }
+
+    // SHTRIX-KOD: skaner klaviatura kabi kodni yozib, Enter bosadi
+    onScan(inputId, handler) {
+        document.getElementById(inputId).addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            const code = e.target.value.trim();
+            if (!code) return;
+            e.target.value = '';
+            handler(code);
+        });
+    }
+
+    async scanMovement(code) {
+        const product = (await api.getProducts()).find(p => p.barcode === code);
+        if (!product) {
+            this.showMessage(`${code} kodli mahsulot topilmadi`, 'error');
+            return;
+        }
+        document.getElementById('movementProduct').value = product.id;
+        document.getElementById('movementQuantity').focus();
+    }
+
+    // Bir mahsulot qayta skanerlansa miqdori oshadi
+    scanOrder(code) {
+        const product = this.saleProducts.find(p => p.barcode === code);
+        if (!product) {
+            this.showMessage(`${code} kodli mahsulot topilmadi`, 'error');
+            return;
+        }
+        const rows = () => [...document.querySelectorAll('#orderRows .material-row')];
+        const same = rows().find(r => r.querySelector('.order-product').value === product.id);
+        if (same) {
+            const quantity = same.querySelector('.order-quantity');
+            quantity.value = (parseFloat(quantity.value) || 0) + 1;
+        } else {
+            if (!rows().some(r => !r.querySelector('.order-product').value)) this.addOrderRow();
+            const select = rows().find(r => !r.querySelector('.order-product').value).querySelector('.order-product');
+            select.value = product.id;
+            select.dispatchEvent(new Event('change'));
+        }
+        this.updateOrderTotal();
+    }
+
+    async openBarcodes() {
+        document.getElementById('barcodeSource').value = 'products';
+        document.getElementById('barcodeSearch').value = '';
+        document.getElementById('barcodeModal').style.display = 'block';
+        await this.loadBarcodeRows();
+    }
+
+    async loadBarcodeRows() {
+        document.getElementById('barcodeAll').checked = false;
+        const products = await api.getProducts();
+        if (document.getElementById('barcodeSource').value === 'units') {
+            const names = new Map(products.map(p => [p.id, p.name]));
+            this.barcodeRows = (await api.getProductionUnits()).filter(u => u.status === 'done')
+                .map(u => ({ code: u.serial, name: names.get(u.productId) || '', unit: 'dona' }));
+        } else {
+            this.barcodeRows = products.map(p => ({ code: p.barcode, name: p.name, unit: p.unit || '' }));
+        }
+        document.getElementById('barcodeTableBody').innerHTML = this.barcodeRows.length === 0
+            ? '<tr><td colspan="4" class="empty-state">Ro\'yxat bo\'sh</td></tr>'
+            : this.barcodeRows.map((r, i) => `
+                <tr data-index="${i}">
+                    <td><input type="checkbox" aria-label="Tanlash"></td>
+                    <td>${esc(r.name)}</td>
+                    <td style="text-align: center;">${barcode.svg(r.code, { height: 9 })}<br><small>${esc(r.code)}</small></td>
+                    <td><input type="number" min="1" max="500" step="1" value="1" style="width: 5rem;" aria-label="Yorliq soni"></td>
+                </tr>`).join('');
+    }
+
+    filterBarcodeRows() {
+        const term = document.getElementById('barcodeSearch').value.trim().toLowerCase();
+        document.querySelectorAll('#barcodeTableBody tr[data-index]').forEach(tr => {
+            const row = this.barcodeRows[tr.dataset.index];
+            tr.style.display = `${row.name} ${row.code}`.toLowerCase().includes(term) ? '' : 'none';
+        });
+    }
+
+    async previewBarcodes() {
+        const selected = [...document.querySelectorAll('#barcodeTableBody tr[data-index]')]
+            .filter(tr => tr.querySelector('input[type=checkbox]').checked)
+            .map(tr => ({
+                ...this.barcodeRows[tr.dataset.index],
+                copies: Math.min(500, Math.max(1, parseInt(tr.querySelector('input[type=number]').value, 10) || 1))
+            }));
+        if (!selected.length) {
+            await this.alertDialog('Avval mahsulotlarni belgilang', 'Shtrix-kod');
+            return;
+        }
+        const format = document.getElementById('barcodeFormat').value;
+        const label = (r) => `<div class="barcode-label"><div class="barcode-name">${esc(r.name)}</div>${barcode.svg(r.code, { maxWidth: 54, height: 16 })}<div>${esc(r.code)}</div></div>`;
+        const html = format === 'list'
+            ? `<div class="doc-header"><div class="doc-title">SHTRIX-KODLAR RO'YXATI</div><div class="doc-meta">Sana: ${documentManager.formatDate(this.today())}</div></div>
+               <table class="doc-table"><thead><tr><th>#</th><th>Nomi</th><th>Birlik</th><th>Shtrix-kod</th></tr></thead><tbody>${selected.map((r, i) => `
+                   <tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(r.unit)}</td><td style="text-align: center;">${barcode.svg(r.code, { maxWidth: 60, height: 12 })}<br>${esc(r.code)}</td></tr>`).join('')}</tbody></table>`
+            : `<div class="barcode-labels ${format === 'roll' ? 'barcode-roll' : ''}">${selected.flatMap(r => Array(r.copies).fill(label(r))).join('')}</div>`;
+        this.showPrintPreview(html, 'Shtrix-kodlar', format === 'roll' ? '@page { size: 58mm 40mm; margin: 0; }' : '');
+    }
+
+    showPrintPreview(html, fileName, pageCss = '') {
+        document.getElementById('qualityPreview').innerHTML = html;
+        document.getElementById('printPageStyle').textContent = pageCss;
+        this.qualityFileName = fileName;
+        document.getElementById('qualityModal').style.display = 'block';
+    }
+
+    // ISHLAB CHIQARISH HISOBOTI
+    monthOffset(offset) {
+        const [y, m] = this.today().split('-').map(Number);
+        const n = y * 12 + m - 1 + offset;
+        return `${Math.floor(n / 12)}-${String((n % 12) + 1).padStart(2, '0')}`;
+    }
+
+    async loadProductionReport() {
+        const from = document.getElementById('prodReportFrom');
+        const to = document.getElementById('prodReportTo');
+        if (!from.value) from.value = this.monthOffset(-5);
+        if (!to.value) to.value = this.monthOffset(0);
+        try {
+            this.prodReport = await api.getProductionReport(from.value, to.value);
+        } catch (err) {
+            await this.alertDialog(err.message, 'Hisobot ochilmadi');
+            return;
+        }
+        document.getElementById('prodReportContent').innerHTML = this.productionReportHtml('transactions-table');
+    }
+
+    // Ekran, bosma va Excel bir xil jadvallardan chiqadi. value - xom son, null - ma'lumot yo'q.
+    productionReportTables() {
+        const r = this.prodReport;
+        const cost = this.canSeeCost();
+        const num = (digits, suffix = '') => (v) => `${Number(v).toFixed(digits).replace(/\.?0+$/, (z) => (digits ? '' : z))}${suffix}`;
+        const text = { fmt: (v) => v };
+        const int = { fmt: num(0) };
+        const hours = { fmt: num(1) };
+        const pct = { fmt: num(1, '%') };
+        const money = { fmt: (v) => this.formatNumber(v) };
+        const table = (name, note, rows, columns) => ({ name, note, rows, columns: columns.filter(c => c[3] !== false) });
+        const sum = (key) => r.months.reduce((s, m) => s + (m[key] || 0), 0);
+        const done = sum('done');
+        const average = (key) => (done ? r.months.reduce((s, m) => s + (m[key] || 0) * m.done, 0) / done : null);
+        const total = {
+            month: 'Jami', done, scrapped: sum('scrapped'), scrapRate: done + sum('scrapped') ? (sum('scrapped') / (done + sum('scrapped'))) * 100 : null,
+            avgHours: average('avgHours'), avgCost: average('avgCost'), sold: sum('sold'), revenue: sum('revenue'), soldCost: sum('soldCost'),
+            profit: sum('profit'), claims: sum('claims'), claimCost: sum('claimCost')
+        };
+        return [
+            table('Oylar', cost ? "Foyda faqat seriya raqamli donalar bo'yicha: QQSsiz sotuv narxi minus haqiqiy tannarx. Kafolat xarajati alohida." : '', [...r.months, total], [
+                ['Oy', 'month', text], ['Tayyor', 'done', int], ['Yaroqsiz', 'scrapped', int], ['Yaroqsiz, %', 'scrapRate', pct], ['Soat/dona', 'avgHours', hours],
+                ["Tannarx/dona, so'm", 'avgCost', money, cost], ['Sotildi', 'sold', int, cost], ["Tushum, so'm", 'revenue', money, cost],
+                ["Sotilganlar tannarxi, so'm", 'soldCost', money, cost], ["Foyda, so'm", 'profit', money, cost],
+                ['Kafolat murojaati', 'claims', int], ["Kafolat xarajati, so'm", 'claimCost', money, cost]]),
+            table('Ishchilar', "Unum = yopilgan bosqichlar normasi / sarflangan soat. 100% dan yuqori bo'lsa, normadan tez.", r.workers, [
+                ['Ishchi', 'name', text], ['Yopgan bosqich', 'passed', int], ['Sarflangan soat', 'hours', hours], ['Norma soat', 'normHours', hours], ['Unum, %', 'productivity', pct],
+                ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Brak, %', 'defectRate', pct], ["Ish haqi xarajati, so'm", 'laborCost', money, cost]]),
+            table('Bosqichlar', "Haqiqiy soat brakka ketgan vaqtni ham o'z ichiga oladi.", r.stages.map(s => ({ ...s, title: `${s.stage}. ${s.name}` })), [
+                ['Bosqich', 'title', text], ['Yopilgan', 'passed', int], ['Norma, soat/dona', 'normPerUnit', hours], ['Haqiqiy, soat/dona', 'hoursPerUnit', hours],
+                ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Brak, %', 'defectRate', pct]]),
+            table('Brak sabablari', '', r.defects.map(d => ({ ...d, title: `${d.stage}. ${d.stageName}` })), [
+                ['Sabab', 'reason', text], ['Bosqich', 'title', text], ['Qayta ishlash', 'rework', int], ['Yaroqsiz', 'scrap', int], ['Ketgan soat', 'hours', hours],
+                ["Yo'qotish, so'm", 'loss', money, cost]])
+        ];
+    }
+
+    productionReportHtml(tableClass) {
+        return this.productionReportTables().map(t => `
+            <h3 style="margin-top: 1.5rem;">${esc(t.name)}</h3>
+            ${t.note ? `<p class="excel-hint">${esc(t.note)}</p>` : ''}
+            <div style="overflow-x: auto;"><table class="${tableClass}">
+                <thead><tr>${t.columns.map(c => `<th>${esc(c[0])}</th>`).join('')}</tr></thead>
+                <tbody>${t.rows.length === 0 ? `<tr><td colspan="${t.columns.length}" class="empty-state">Bu davrda yozuv yo'q</td></tr>`
+                    : t.rows.map(row => `<tr>${t.columns.map(([, key, type]) => {
+                        const cell = row[key] === null || row[key] === undefined ? '-' : esc(type.fmt(row[key]));
+                        return `<td${key === 'month' ? ' style="white-space: nowrap;"' : ''}>${row.month === 'Jami' ? `<strong>${cell}</strong>` : cell}</td>`;
+                    }).join('')}</tr>`).join('')}</tbody>
+            </table></div>`).join('');
+    }
+
+    exportProductionReport() {
+        if (!this.prodReport) return;
+        const round = (v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v ?? '');
+        excelManager.exportSheets(`Ishlab_chiqarish_${this.prodReport.from}_${this.prodReport.to}`, this.productionReportTables().map(t => ({
+            name: t.name, header: t.columns.map(c => c[0]), rows: t.rows.map(row => t.columns.map(c => round(row[c[1]])))
+        })));
+    }
+
+    printProductionReport() {
+        if (!this.prodReport) return;
+        const { from, to } = this.prodReport;
+        this.showPrintPreview(`<div class="doc-header"><div class="doc-title">ISHLAB CHIQARISH HISOBOTI</div><div class="doc-meta">${esc(from)} - ${esc(to)}</div></div>
+            ${this.productionReportHtml('doc-table')}`, `Ishlab_chiqarish_${from}_${to}`, '@page { size: A4 landscape; margin: 10mm; }');
+    }
+
+    // Avval yozilgan sabablar taklif qilinadi: bir xil yozilsa, hisobotda bitta qator bo'lib yig'iladi
+    async loadDefectReasons() {
+        try {
+            const { defects } = await api.getProductionReport(this.monthOffset(-11), this.monthOffset(0));
+            const stage = this.openedUnit.currentStage;
+            const reasons = new Set(defects.filter(d => d.stage === stage).concat(defects).map(d => d.reason));
+            document.getElementById('defectReasons').innerHTML = [...reasons].slice(0, 30).map(r => `<option value="${esc(r)}"></option>`).join('');
+        } catch (err) {
+            console.warn('Brak sabablari yuklanmadi:', err.message);
+        }
+    }
+
+    // KAFOLAT
+    async loadWarranty() {
+        this.claims = await api.getWarrantyClaims();
+        this.renderClaims();
+    }
+
+    claimStatus(w) {
+        if (w.status === 'open') return '🟡 Ochiq';
+        return { free: '✅ Bepul ta\'mir', paid: '💵 Pullik ta\'mir', rejected: '❌ Rad etildi' }[w.result];
+    }
+
+    renderClaims() {
+        const term = document.getElementById('warrantySearch').value.trim().toLowerCase();
+        const filter = document.getElementById('warrantyFilter').value;
+        const rows = this.claims.filter(w => (!filter || w.status === filter)
+            && `${w.number} ${w.serial} ${w.clientName} ${w.complaint}`.toLowerCase().includes(term));
+        const canClose = ['admin', 'manager', 'foreman'].includes(this.currentUser.role);
+        document.getElementById('warrantyTableBody').innerHTML = rows.length === 0
+            ? '<tr><td colspan="7" class="empty-state">Murojaat yo\'q</td></tr>'
+            : rows.map(w => `
+                <tr>
+                    <td>${esc(w.number)}<br><small>${esc(w.date)}</small></td>
+                    <td>${esc(w.serial)}<br><small>${esc(w.productName)}</small></td>
+                    <td>${esc(w.clientName)}<br><small>${esc(w.phone)}</small></td>
+                    <td>${esc(w.complaint)}</td>
+                    <td>${w.covered ? '✅' : '❌ tugagan'}<br><small>${esc(w.warrantyUntil)} gacha</small></td>
+                    <td>${this.claimStatus(w)}${w.resolution ? `<br><small>${esc(w.resolution)}</small>` : ''}${w.parts.length ? `<br><small>Qismlar: ${esc(this.materialText(w.parts))}</small>` : ''}${w.cost ? `<br><small>${this.formatNumber(w.cost)} so'm</small>` : ''}</td>
+                    <td>
+                        ${w.status === 'open' && canClose ? `<button class="btn btn-primary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.openCloseClaim('${w.id}')">Yopish</button>` : ''}
+                        ${this.canDelete() ? `<button class="btn btn-danger" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;" onclick="app.cancelClaim('${w.id}')">Bekor</button>` : ''}
+                    </td>
+                </tr>`).join('');
+    }
+
+    async lookupWarranty() {
+        const serial = document.getElementById('warrantySerial').value.trim();
+        const form = document.getElementById('warrantyForm');
+        const info = document.getElementById('warrantyInfo');
+        form.style.display = 'none';
+        info.innerHTML = '';
+        if (!serial) return;
+        let unit;
+        try {
+            unit = await api.getWarrantyUnit(serial);
+        } catch (err) {
+            info.innerHTML = `<p>⚠️ ${esc(err.message)}</p>`;
+            return;
+        }
+        this.warrantyUnit = unit;
+        const active = this.today() <= unit.warrantyUntil;
+        info.innerHTML = `
+            <p><strong>${esc(unit.productName)}, ${esc(unit.serial)}</strong><br>
+            Xaridor: ${esc(unit.buyer || '-')} ${esc(unit.buyerPhone)}<br>
+            Sotilgan: ${esc(unit.soldAt)} (${esc(unit.invoiceNumber)})<br>
+            ${active ? '✅ Kafolat amal qiladi' : '❌ Kafolat tugagan'}: ${esc(unit.warrantyUntil)} gacha<br>
+            Oldingi murojaatlar: ${unit.claims.length ? esc(unit.claims.map(w => `${w.number} (${w.complaint})`).join('; ')) : 'yo\'q'}</p>
+            ${this.qualityButtons(unit.serial, true)}`;
+        form.reset();
+        document.getElementById('warrantyDate').value = this.today();
+        document.getElementById('warrantyPhone').value = unit.buyerPhone;
+        if (['admin', 'manager', 'foreman', 'seller'].includes(this.currentUser.role)) form.style.display = '';
+    }
+
+    async handleAddClaim(e) {
+        e.preventDefault();
+        let claim;
+        try {
+            claim = await this.withLoading(document.getElementById('warrantySubmitBtn'), () => api.addWarrantyClaim({
+                serial: this.warrantyUnit.serial,
+                date: document.getElementById('warrantyDate').value,
+                phone: document.getElementById('warrantyPhone').value,
+                complaint: document.getElementById('warrantyComplaint').value
+            }));
+        } catch (err) {
+            await this.alertDialog(err.message, 'Murojaat ochilmadi');
+            return;
+        }
+        document.getElementById('warrantySerial').value = '';
+        await this.lookupWarranty();
+        await this.loadWarranty();
+        this.showMessage(`${claim.number} murojaat ochildi`, 'success');
+    }
+
+    async openCloseClaim(id) {
+        const claim = this.claims.find(w => w.id === id);
+        this.closingClaim = claim;
+        this.partProducts = await api.getProducts();
+        document.getElementById('warrantyCloseForm').reset();
+        document.getElementById('warrantyParts').innerHTML = '';
+        document.getElementById('warrantyModalTitle').textContent = `${claim.number}: ${claim.serial}`;
+        document.getElementById('warrantyModalInfo').textContent =
+            `${claim.complaint}. ${claim.covered ? `Kafolat amal qiladi, ${claim.warrantyUntil} gacha` : `Kafolat ${claim.warrantyUntil} da tugagan`}.`;
+        document.getElementById('warrantyResult').value = claim.covered ? 'free' : 'paid';
+        this.toggleWarrantyParts();
+        document.getElementById('warrantyModal').style.display = 'block';
+    }
+
+    toggleWarrantyParts() {
+        const rejected = document.getElementById('warrantyResult').value === 'rejected';
+        if (rejected) document.getElementById('warrantyParts').innerHTML = '';
+        document.getElementById('warrantyPartAddBtn').style.display = rejected ? 'none' : '';
+    }
+
+    addWarrantyPart() {
+        const row = document.createElement('div');
+        row.className = 'material-row';
+        row.innerHTML = `
+            <div class="form-grid material-row-grid">
+                <div><label>Almashtirilgan qism:</label><select class="part-product" required>
+                    <option value="">-- Tanlang --</option>
+                    ${this.partProducts.map(p => `<option value="${esc(p.id)}">${esc(p.name)} (qoldiq ${esc(p.stock || 0)} ${esc(p.unit || '')})</option>`).join('')}
+                </select></div>
+                <div><label>Miqdor:</label><input type="number" class="part-quantity" min="0" step="any" value="1" required></div>
+                <div class="material-row-actions"><button type="button" class="btn btn-danger">O'chirish</button></div>
+            </div>`;
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        document.getElementById('warrantyParts').appendChild(row);
+    }
+
+    async handleCloseClaim(e) {
+        e.preventDefault();
+        try {
+            await this.withLoading(document.getElementById('warrantyCloseBtn'), () => api.closeWarrantyClaim(this.closingClaim.id, {
+                result: document.getElementById('warrantyResult').value,
+                resolution: document.getElementById('warrantyResolution').value,
+                parts: [...document.querySelectorAll('#warrantyParts .material-row')].map(r => ({
+                    productId: r.querySelector('.part-product').value, quantity: r.querySelector('.part-quantity').value
+                }))
+            }));
+        } catch (err) {
+            await this.alertDialog(err.message, 'Murojaat yopilmadi');
+            return;
+        }
+        document.getElementById('warrantyModal').style.display = 'none';
+        await this.loadWarranty();
+        this.showMessage(`${this.closingClaim.number} yopildi`, 'success');
+    }
+
+    async cancelClaim(id) {
+        const claim = this.claims.find(w => w.id === id);
+        if (!(await this.confirmDialog(`${claim.number} bekor qilinsinmi?${claim.parts.length ? ' Yozilgan qismlar omborga qaytadi.' : ''}`))) return;
+        try {
+            await api.deleteWarrantyClaim(id);
+        } catch (err) {
+            this.showMessage('Bekor qilishda xato: ' + err.message, 'error');
+            return;
+        }
+        await this.loadWarranty();
+        this.showMessage(`${claim.number} bekor qilindi`, 'success');
+    }
+
+    exportPurchaseList() {
+        excelManager.exportRows('purchase', this.purchaseList.map(p => ({ ...p, orders: p.orders.join(', ') })));
     }
 
     async updateInventoryStats() {
@@ -3651,9 +4763,13 @@ class AccountingApp {
             name: document.getElementById('productName').value,
             category: document.getElementById('productCategory').value,
             unit: document.getElementById('productUnit').value,
-            minStock: parseInt(document.getElementById('minStock').value) || 10,
-            purchasePrice: parseFloat(document.getElementById('purchasePrice').value) || 0,
-            sellingPrice: parseFloat(document.getElementById('sellingPrice').value) || 0,
+            barcode: document.getElementById('productBarcode').value.trim(),
+            minStock: parseFloat(document.getElementById('minStock').value) || 10,
+            // Narxni rahbar qo'yadi; boshqalarda maydon yashirin, server eski narxni saqlaydi
+            ...(this.canDelete() && {
+                purchasePrice: parseFloat(document.getElementById('purchasePrice').value) || 0,
+                sellingPrice: parseFloat(document.getElementById('sellingPrice').value) || 0
+            }),
             default_currency: selectedCurrency || defaultCurrency
         };
 
@@ -3667,7 +4783,7 @@ class AccountingApp {
                 }
             });
         } catch (err) {
-            this.showMessage('Mahsulotni saqlashda xato: ' + err.message, 'error');
+            await this.alertDialog(err.message, 'Mahsulot saqlanmadi');
             return;
         }
 
@@ -3713,7 +4829,7 @@ class AccountingApp {
         e.preventDefault();
 
         const productId = document.getElementById('movementProduct').value;
-        const quantity = parseInt(document.getElementById('movementQuantity').value);
+        const quantity = parseFloat(document.getElementById('movementQuantity').value);
         const date = document.getElementById('movementDate').value;
         const description = document.getElementById('movementDescription').value;
         const unitCostRaw = document.getElementById('movementUnitCost').value;
@@ -3755,11 +4871,11 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.className = rowClass;
             row.innerHTML = `
-                <td>${product.name}</td>
-                <td>${this.getCategoryLabel(product.category)}</td>
-                <td>${product.unit}</td>
-                <td><strong>${product.stock}</strong></td>
-                <td>${product.minStock}</td>
+                <td>${esc(product.name)}</td>
+                <td>${esc(this.getCategoryLabel(product.category))}</td>
+                <td>${esc(product.unit)}</td>
+                <td><strong>${esc(product.stock)}</strong>${product.reserved ? `<br><small>band: ${esc(product.reserved)}</small>` : ''}</td>
+                <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>
                 <td><strong>${this.formatNumber(totalValue)} so'm</strong></td>
@@ -3780,7 +4896,7 @@ class AccountingApp {
         let products = await api.getProducts();
 
         if (searchTerm) {
-            products = products.filter(p => p.name.toLowerCase().includes(searchTerm));
+            products = products.filter(p => p.name.toLowerCase().includes(searchTerm) || (p.barcode || '').toLowerCase().includes(searchTerm));
         }
 
         if (categoryFilter) {
@@ -3813,11 +4929,11 @@ class AccountingApp {
             const row = document.createElement('tr');
             row.className = rowClass;
             row.innerHTML = `
-                <td>${product.name}</td>
-                <td>${this.getCategoryLabel(product.category)}</td>
-                <td>${product.unit}</td>
-                <td><strong>${product.stock}</strong></td>
-                <td>${product.minStock}</td>
+                <td>${esc(product.name)}</td>
+                <td>${esc(this.getCategoryLabel(product.category))}</td>
+                <td>${esc(product.unit)}</td>
+                <td><strong>${esc(product.stock)}</strong>${product.reserved ? `<br><small>band: ${esc(product.reserved)}</small>` : ''}</td>
+                <td>${esc(product.minStock)}</td>
                 <td>${this.formatNumber(product.purchasePrice)} so'm</td>
                 <td>${this.formatNumber(product.sellingPrice)} so'm</td>
                 <td><strong>${this.formatNumber(totalValue)} so'm</strong></td>
@@ -3835,6 +4951,7 @@ class AccountingApp {
         const selects = document.querySelectorAll('#movementProduct');
 
         selects.forEach(select => {
+            const currentValue = select.value;
             select.innerHTML = '<option value="">-- Tanlang --</option>';
             products.forEach(product => {
                 const option = document.createElement('option');
@@ -3842,6 +4959,7 @@ class AccountingApp {
                 option.textContent = `${product.name} (${product.stock} ${product.unit})`;
                 select.appendChild(option);
             });
+            select.value = currentValue;
         });
     }
 
@@ -3854,6 +4972,7 @@ class AccountingApp {
         document.getElementById('productCategory').value = product.category || '';
         document.getElementById('productUnit').value = product.unit || 'dona';
         document.getElementById('minStock').value = product.minStock ?? 10;
+        document.getElementById('productBarcode').value = product.barcode || '';
         document.getElementById('purchasePrice').value = product.purchasePrice ?? 0;
         document.getElementById('sellingPrice').value = product.sellingPrice ?? 0;
         const currencySelect = document.getElementById('productCurrency');
@@ -3948,18 +5067,22 @@ class AccountingApp {
     }
 
     formatNumber(number) {
-        return new Intl.NumberFormat('uz-UZ', {
+        // Formatlovchi yaratish qimmat: katta jadvallarda har katakka yangisi emas, bittasi ishlatiladi
+        this.numberFormat ||= new Intl.NumberFormat('uz-UZ', {
             style: 'decimal',
             minimumFractionDigits: 0,
             maximumFractionDigits: 0
-        }).format(number);
+        });
+        return this.numberFormat.format(number);
     }
 
     getCategoryLabel(category) {
         const transactionLabels = {
             'sales': '📦 Sotuvlar',
+            'client_payment': '💳 Mijoz to\'lovi',
             'services': '🔧 Xizmatlar',
             'materials': '📋 Materiallar xaridi',
+            'warranty': '🛡️ Kafolat ta\'miri',
             'cogs': '🏷️ Sotilgan mahsulot tannarxi (COGS)',
             'salaries': '👥 Ishchilarga ish haqi',
             'social_tax': '🏛️ Ijtimoiy soliq (ISHV)',

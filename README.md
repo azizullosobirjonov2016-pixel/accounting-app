@@ -138,7 +138,7 @@ Bu tizim O'zbekiston Respublikasining soliq qoidalariga asosan buxgalteriya hiso
 1. "Sozlamalar" tab'iga oching
 2. "Fayldan Qaytarish" tugmasini bosing
 3. Avval saqlab qo'ygan JSON faylni tanlang
-4. Ma'lumotlar avtomatik qaytariladi
+4. Hozirgi holatning zaxirasi avtomatik yuklab olinadi, keyin hamma ma'lumot fayldagi holatga qaytadi. Faylda yo'q yozuvlar o'chirilmaydi, "bekor qilingan" deb belgilanadi
 
 #### Barcha Ma'lumotlarni O'chirish
 > ⚠️ **DIQQAT:** Bu amaldan keyin hamma ma'lumotlar o'chib ketadi!

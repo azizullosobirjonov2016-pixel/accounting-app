@@ -6,9 +6,16 @@ class APIClient {
     constructor() {
         this.baseURL = localStorage.getItem('API_URL') || '/api';
         this.token = localStorage.getItem('auth_token');
+        this.deniedLists = [];
+    }
+
+    // Rolga yopiq ro'yxatlar so'ralmaydi, bo'sh deb olinadi (server baribir 403 qaytaradi)
+    setUser(user) {
+        this.deniedLists = (user && user.deniedLists) || [];
     }
 
     async request(method, endpoint, data = null) {
+        if (method === 'GET' && this.deniedLists.includes(endpoint)) return [];
         const options = {
             method,
             headers: {
@@ -48,6 +55,16 @@ class APIClient {
     async register(username, password, name, role) {
         return await this.request('POST', '/auth/register', { username, password, name, role });
     }
+
+    async changePassword(currentPassword, newPassword) {
+        const { token } = await this.request('POST', '/auth/password', { currentPassword, newPassword });
+        this.token = token;
+        localStorage.setItem('auth_token', token);
+    }
+
+    getUsers() { return this.request('GET', '/users'); }
+    addUser(user) { return this.request('POST', '/users', user); }
+    updateUser(id, updates) { return this.request('PUT', `/users/${id}`, updates); }
 
     async getMe() {
         return await this.request('GET', '/auth/me');
@@ -93,6 +110,9 @@ class APIClient {
     }
     addInventoryMovement(movement) { return this.request('POST', '/inventory-movements', movement); }
 
+    // Ochiq buyurtmalar bo'yicha: nima ishlab chiqariladi, nima sotib olinadi
+    getMaterialPlan() { return this.request('GET', '/material-plan'); }
+
     // ==================== TRANSACTIONS ====================
 
     getTransactions() { return this.request('GET', '/transactions'); }
@@ -107,6 +127,28 @@ class APIClient {
     addInvoice(invoice) { return this.request('POST', '/invoices', invoice); }
     deleteInvoice(id) { return this.request('DELETE', `/invoices/${id}`); }
 
+    matchBankRows(rows) { return this.request('POST', '/bank-import/match', { rows }); }
+    importBankRows(rows) { return this.request('POST', '/bank-import', { rows }); }
+    linkSalePayment(id, transactionId) { return this.request('POST', `/sales/${id}/link-payment`, { transactionId }); }
+
+    getWarrantyClaims() { return this.request('GET', '/warranty'); }
+    getWarrantyUnit(serial) { return this.request('GET', `/warranty/unit/${encodeURIComponent(serial)}`); }
+    addWarrantyClaim(claim) { return this.request('POST', '/warranty', claim); }
+    closeWarrantyClaim(id, data) { return this.request('POST', `/warranty/${id}/close`, data); }
+    deleteWarrantyClaim(id) { return this.request('DELETE', `/warranty/${id}`); }
+
+    getQuality(idOrSerial) { return this.request('GET', `/quality/${encodeURIComponent(idOrSerial)}`); }
+
+    // ==================== SAVDO (buyurtma, sotuv, to'lov, yetkazish) ====================
+
+    getSales() { return this.request('GET', '/sales'); }
+    getSaleById(id) { return this.request('GET', `/sales/${id}`); }
+    addSale(sale) { return this.request('POST', '/sales', sale); }
+    invoiceSale(id, data) { return this.request('POST', `/sales/${id}/invoice`, data); }
+    addSalePayment(id, payment) { return this.request('POST', `/sales/${id}/payments`, payment); }
+    deliverSale(id, data) { return this.request('PUT', `/sales/${id}/delivery`, data); }
+    deleteSale(id) { return this.request('DELETE', `/sales/${id}`); }
+
     // ==================== PRODUCTION RECIPES (BOM) ====================
 
     getProductionRecipes() { return this.request('GET', '/production/recipes'); }
@@ -119,6 +161,17 @@ class APIClient {
     getProductionOrders() { return this.request('GET', '/production/orders'); }
     addProductionOrder(order) { return this.request('POST', '/production/orders', order); }
     deleteProductionOrder(id) { return this.request('DELETE', `/production/orders/${id}`); }
+
+    // ==================== PRODUCTION UNITS (seriya raqami, 8 bosqich) ====================
+
+    getProductionStages() { return this.request('GET', '/production/stages'); }
+    getProductionUnits() { return this.request('GET', '/production/units'); }
+    getProductionUnit(idOrSerial) { return this.request('GET', `/production/units/${encodeURIComponent(idOrSerial)}`); }
+    addProductionUnits(batch) { return this.request('POST', '/production/units', batch); }
+    recordProductionStage(id, entry) { return this.request('POST', `/production/units/${id}/stage`, entry); }
+    getProductionReport(from, to) { return this.request('GET', `/production/report?from=${from}&to=${to}`); }
+    getProductionSummary(month) { return this.request('GET', `/production/summary?month=${month}`); }
+    deleteProductionUnit(id) { return this.request('DELETE', `/production/units/${id}`); }
 
     // ==================== EMPLOYEES ====================
 
@@ -148,6 +201,11 @@ class APIClient {
     addDocument(doc) { return this.request('POST', '/documents', doc); }
     updateDocumentStatus(id, status) { return this.request('PUT', `/documents/${id}/status`, { status }); }
     deleteDocument(id) { return this.request('DELETE', `/documents/${id}`); }
+
+    // ==================== BACKUP & RESTORE ====================
+
+    getBackup() { return this.request('GET', '/backup'); }
+    restoreBackup(data) { return this.request('POST', '/backup/restore', data); }
 
     // ==================== STATISTICS ====================
 

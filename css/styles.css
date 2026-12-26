@@ -198,6 +198,7 @@ label {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="email"],
 input[type="tel"],
 input[type="date"],
@@ -213,6 +214,7 @@ textarea {
 }
 
 input[type="text"]:focus,
+input[type="password"]:focus,
 input[type="email"]:focus,
 input[type="tel"]:focus,
 input[type="date"]:focus,
@@ -1086,13 +1088,106 @@ tbody tr:hover {
     flex: 1 1 260px;
 }
 
+.document-preview h4 {
+    margin: 1rem 0 0.4rem;
+    break-after: avoid;
+}
+
+.document-preview ul {
+    padding-left: 1.25rem;
+    list-style: disc;
+}
+
 .document-preview .doc-stamp-hint {
     margin-top: 1.5rem;
     color: #777;
     font-size: 0.85rem;
 }
 
+/* SHTRIX-KOD YORLIQLARI */
+.barcode-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2mm;
+}
+
+.barcode-label {
+    box-sizing: border-box;
+    width: 58mm;
+    height: 34mm;
+    padding: 1.5mm 2mm;
+    border: 1px dashed #bbb;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 9pt;
+    line-height: 1.2;
+    text-align: center;
+    color: #000;
+    background: #fff;
+    break-inside: avoid;
+    overflow: hidden;
+}
+
+.barcode-label .barcode {
+    flex: none;
+    margin: 1mm 0;
+}
+
+.barcode-name {
+    font-weight: 600;
+    max-height: 2.4em;
+    overflow: hidden;
+}
+
+.barcode-roll {
+    display: block;
+}
+
+.barcode-roll .barcode-label {
+    height: 39.5mm;
+    border: none;
+    break-after: page;
+}
+
+.barcode-roll .barcode-label:last-child {
+    break-after: auto;
+}
+
 @media print {
+    /* Oyna ichidagi hujjat bir necha betga bo'linishi uchun modal oddiy oqimga qaytadi, qolgani joy egallamaydi */
+    body:has(#qualityModal[style*="block"]) #mainApp > :not(#qualityModal) {
+        display: none !important;
+    }
+
+    #qualityModal,
+    #qualityModal .modal-content {
+        position: static;
+        overflow: visible;
+        max-width: none !important;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        animation: none;
+        background: none;
+        backdrop-filter: none;
+    }
+
+    .doc-table tr {
+        break-inside: avoid;
+    }
+
+    #qualityPreview h3,
+    #qualityPreview h3 + .excel-hint {
+        break-after: avoid;
+    }
+
+    #qualityPreview .doc-table {
+        font-size: 0.8rem;
+    }
+
     body * {
         visibility: hidden;
     }
@@ -1109,6 +1204,26 @@ tbody tr:hover {
         width: 100%;
         border: none;
         padding: 0;
+    }
+
+    /* Sahifa chetidagi bo'shliqlar yorliqni keyingi betga surib yubormasin */
+    body:has(#qualityModal[style*="block"]),
+    body:has(#qualityModal[style*="block"]) #mainApp {
+        margin: 0;
+        padding: 0;
+        min-height: 0;
+    }
+
+    #qualityModal .close,
+    #qualityPrintBtn {
+        display: none;
+    }
+
+    #qualityModal .document-preview {
+        position: static;
+        max-width: none;
+        margin: 0;
+        min-height: 0;
     }
 }
 
@@ -1269,4 +1384,64 @@ tbody tr:hover {
     .balance-chart-value {
         text-align: left;
     }
+}
+
+/* Rolga ko'rinmaydigan qismlar (ma'lumotning o'zini server yubormaydi) */
+.role-hidden,
+.inventory-actions:not(:has(> :not(.role-hidden))),
+body[data-role="foreman"] [onclick^="app.deleteProduct("],
+body[data-role="foreman"] [onclick^="app.deleteClient("],
+body[data-role="foreman"] [onclick^="app.deleteSupplier("],
+body[data-role="foreman"] [onclick^="app.deleteEmployee("],
+body[data-role="foreman"] [onclick^="app.deleteProductionRecipe("],
+body[data-role="foreman"] [onclick^="app.deleteProductionOrder("],
+body[data-role="foreman"] [onclick^="app.cancelUnit("],
+body[data-role="storekeeper"] [onclick^="app.deleteProduct("],
+body[data-role="storekeeper"] [onclick^="app.deleteClient("],
+body[data-role="storekeeper"] [onclick^="app.deleteSupplier("],
+body[data-role="storekeeper"] [onclick^="app.deleteEmployee("],
+body[data-role="storekeeper"] [onclick^="app.deleteProductionRecipe("],
+body[data-role="storekeeper"] [onclick^="app.deleteProductionOrder("],
+body[data-role="storekeeper"] [onclick^="app.cancelUnit("],
+body[data-role="seller"] [onclick^="app.deleteProduct("],
+body[data-role="seller"] [onclick^="app.deleteClient("],
+body[data-role="seller"] [onclick^="app.deleteSupplier("],
+body[data-role="seller"] [onclick^="app.deleteEmployee("],
+body[data-role="seller"] [onclick^="app.deleteProductionRecipe("],
+body[data-role="seller"] [onclick^="app.deleteProductionOrder("],
+body[data-role="seller"] [onclick^="app.cancelUnit("],
+body[data-role="accountant"] [onclick^="app.deleteProduct("],
+body[data-role="accountant"] [onclick^="app.deleteClient("],
+body[data-role="accountant"] [onclick^="app.deleteSupplier("],
+body[data-role="accountant"] [onclick^="app.deleteEmployee("],
+body[data-role="accountant"] [onclick^="app.deleteProductionRecipe("],
+body[data-role="accountant"] [onclick^="app.deleteProductionOrder("],
+body[data-role="accountant"] [onclick^="app.cancelUnit("],
+body[data-role="seller"] [onclick^="app.deleteTransaction("],
+body[data-role="seller"] [onclick^="app.deleteSavedDocument("],
+body[data-role="seller"] [onclick^="app.editProduct("],
+body[data-role="foreman"] [onclick^="app.editProduct("],
+body[data-role="foreman"] #productsTable :is(th, td):nth-child(6),
+body[data-role="foreman"] #productsTable :is(th, td):nth-child(7),
+body[data-role="foreman"] #productsTable :is(th, td):nth-child(8),
+body[data-role="seller"] #productsTable :is(th, td):nth-child(6),
+body[data-role="seller"] #productsTable :is(th, td):nth-child(8),
+body[data-role="foreman"] #unitTable :is(th, td):nth-child(5),
+body[data-role="foreman"] #productionTable :is(th, td):nth-child(5),
+body[data-role="foreman"] .stat-card:has(#totalInventoryValue),
+body[data-role="seller"] .stat-card:has(#totalInventoryValue) {
+    display: none !important;
+}
+
+.sale-units {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    max-height: 9rem;
+    overflow-y: auto;
+    margin: 0.5rem 0 1rem;
+}
+
+#saleModal form {
+    margin: 1rem 0;
 }

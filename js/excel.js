@@ -6,6 +6,19 @@ class ExcelManager {
     constructor() {
         // entity -> { sheetName, columns: [{ key, label, required, type }] }
         this.schemas = {
+            purchase: {
+                sheetName: "Xarid ro'yxati",
+                filePrefix: 'Xarid',
+                columns: [
+                    { key: 'name', label: 'Material', required: true, type: 'string' },
+                    { key: 'unit', label: 'Birlik', required: false, type: 'string' },
+                    { key: 'required', label: 'Buyurtmalarga kerak', required: false, type: 'number' },
+                    { key: 'stock', label: 'Omborda', required: false, type: 'number' },
+                    { key: 'quantity', label: 'Sotib olish kerak', required: false, type: 'number' },
+                    { key: 'purchasePrice', label: 'Oxirgi narx', required: false, type: 'number' },
+                    { key: 'orders', label: 'Buyurtmalar', required: false, type: 'string' }
+                ]
+            },
             products: {
                 sheetName: 'Mahsulotlar',
                 filePrefix: 'Mahsulotlar',
@@ -13,6 +26,7 @@ class ExcelManager {
                     { key: 'name', label: 'Nomi', required: true, type: 'string' },
                     { key: 'category', label: 'Kategoriya', required: false, type: 'string' },
                     { key: 'unit', label: 'Birlik', required: false, type: 'string' },
+                    { key: 'barcode', label: 'Shtrix-kod', required: false, type: 'string' },
                     { key: 'minStock', label: 'Min. zahira', required: false, type: 'number' },
                     { key: 'purchasePrice', label: 'Sotib olish narxi', required: false, type: 'number' },
                     { key: 'sellingPrice', label: 'Sotish narxi', required: false, type: 'number' },
@@ -108,6 +122,17 @@ class ExcelManager {
         XLSX.utils.book_append_sheet(wb, ws, schema.sheetName);
         const fileName = `${schema.filePrefix}_${new Date().toISOString().split('T')[0]}.xlsx`;
         XLSX.writeFile(wb, fileName);
+    }
+
+    // sheets: [{ name, header: [], rows: [[]] }]
+    exportSheets(filePrefix, sheets) {
+        const wb = XLSX.utils.book_new();
+        sheets.forEach(({ name, header, rows }) => {
+            const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+            ws['!cols'] = header.map(() => ({ wch: 20 }));
+            XLSX.utils.book_append_sheet(wb, ws, name);
+        });
+        XLSX.writeFile(wb, `${filePrefix}.xlsx`);
     }
 
     downloadTemplate(entity) {

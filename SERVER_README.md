@@ -41,7 +41,7 @@ A full-featured accounting and warehouse management system built with HTML/CSS/V
 ## 🔧 Setup with Node.js Server (Production)
 
 ### Prerequisites
-- Node.js 14+ ([download](https://nodejs.org/))
+- Node.js 18+ ([download](https://nodejs.org/))
 - NPM (comes with Node.js)
 
 ### Installation
@@ -80,6 +80,17 @@ A full-featured accounting and warehouse management system built with HTML/CSS/V
 npm run dev
 ```
 
+## Testlar
+
+```bash
+npm test        # avtomatik testlar, taxminan 10 soniya
+npm run load    # yuklama sinovi: 10 kishi, 1000 savdo, 5000 bank qatori; 1-2 daqiqa
+```
+
+Ikkalasi vaqtinchalik bazada ishlaydi, haqiqiy baza va `.env` ga tegmaydi. Node.js 18 yoki yangirog'i kerak.
+Yangi imkoniyat yoki tuzatish bilan birga `tests/*.test.js` ga tekshiruv qo'shing. `npm run load` talab (sahifa 2 soniya ichida) bajarilmasa xato kodi bilan tugaydi;
+u server javobini o'lchaydi, brauzerda chizish vaqtini emas.
+
 ---
 
 ## 📚 API Documentation
@@ -100,15 +111,11 @@ http://localhost:5000/api
 ```
 Response: `{ token, user: { id, username, name, role } }`
 
-**POST /auth/register** - Register new user
-```json
-{
-    "username": "newuser",
-    "password": "newpass",
-    "name": "Foydalanuvchi Name",
-    "role": "user"
-}
-```
+**POST /auth/register** - Birinchi administratorni yaratish (faqat baza bo'sh bo'lganda)
+
+**POST /auth/password** - O'z parolini almashtirish: `{ currentPassword, newPassword }`
+
+**GET /users**, **POST /users** `{ username, password, name, role }`, **PUT /users/:id** `{ role?, password? }` - faqat `admin`
 
 ### Clients API
 
@@ -242,20 +249,99 @@ Response: `{ token, user: { id, username, name, role } }`
 
 ---
 
+## 🛒 Savdo (Sales)
+
+Buyurtma -> sotuv (faktura) -> to'lov -> yetkazish. Hammasi `/api/sales` da:
+
+- `GET /sales`, `GET /sales/:id` - jami, to'langan, qoldiq, holat (`open` | `sold` | `delivered`), sotuvdagi seriya raqamlari
+- `POST /sales` `{ clientId, date, dueDate, description, lineItems: [{ productId, quantity, price }] }`
+- `POST /sales/:id/invoice` `{ date, unitIds }` - ombordan chiqaradi, faktura ochadi
+- `POST /sales/:id/payments` `{ amount, date, method: bank|cash|card, note }` - sotuvgacha avans, keyin qarz to'lovi
+- `PUT /sales/:id/delivery` `{ date, address, receiver }`
+- `DELETE /sales/:id` - buyurtmani bekor qilish; sotuv `DELETE /invoices/:id`, to'lov `DELETE /transactions/:id` bilan
+
+8-bosqich `POST /production/units/:id/stage` da `tests` obyektini talab qiladi (maydonlar va me'yorlar: `GET /production/stages`, 8-bosqichdagi `tests`).
+Me'yordan o'tmasa yoki natija yetishmasa, `pass` 400 qaytaradi. `GET /quality/:id` (id yoki seriya raqami) - bayonnoma va pasport ma'lumoti.
+
+Mahsulotdagi `barcode`: yuborilmasa yoki bo'sh bo'lsa, dastur ichki EAN-13 beradi; ikki faol mahsulotda bir xil kod bo'lmaydi.
+
+Kafolat: `GET /warranty`, `GET /warranty/unit/:serial` (kimga sotilgan, kafolat qachongacha), `POST /warranty {serial, date, phone, complaint}`,
+`POST /warranty/:id/close {result: free|paid|rejected, resolution, parts: [{productId, quantity}]}`, `DELETE /warranty/:id` (qismlar omborga qaytadi).
+
+Bank ko'chirmasi: `POST /bank-import/match {rows}` har bir qatorga taklif qaytaradi (takror, savdolarga taqsimot, avval yozilgan to'lov), hech narsa yozmaydi.
+`POST /bank-import {rows}` tasdiqlanganini yozadi: `choice` = `sales` (+`saleIds`) | `advance` | `payment` (+`paymentId`) | `other`. Bir qator ikki marta yozilmaydi (`bankRef`).
+`POST /sales/:id/link-payment {transactionId}` avval yozilgan avans yoki "daromad"ni savdoga o'tkazadi.
+
+`GET /production/report?from=YYYY-MM&to=YYYY-MM` - oylar, ishchilar, bosqichlar va brak sabablari (24 oygacha; sex ustasiga pul ko'rsatkichlarisiz).
+
+`GET /material-plan` - ochiq buyurtmalar bo'yicha `toProduce` (nima ishlab chiqariladi) va `purchase` (xarid ro'yxati).
+`GET /products` dagi `reserved` - buyurtmalarga band miqdor. U saqlanmaydi, har safar ochiq buyurtmalardan hisoblanadi.
+
+To'lov `payment` turidagi tranzaksiya (Dt 5010 Kt 4010): daromad sotuvda bir marta yoziladi.
+
 ## 🔐 Role-Based Access Control
 
 ### User Roles
 
 | Role | Permissions |
 |------|------------|
-| **user** | View data only, cannot delete |
-| **manager** | View, create, edit, delete data |
-| **admin** | Full system access, user management, settings |
+| **admin** (Rahbar) | Hammasi: narx, tannarx, foydalanuvchilar, sozlamalar, bekor qilish |
+| **foreman** (Sex ustasi) | Dona ochish, 8 bosqich, retsept, ombor qoldig'i. Narx, tannarx va oylik ko'rinmaydi |
+| **storekeeper** (Omborchi) | Mahsulot, kirim, chiqim, yetkazib beruvchilar |
+| **seller** (Sotuvchi) | Mijoz, buyurtma, sotuv, mijoz to'lovi, yetkazish, hujjatlar. Xarid narxi, tannarx va xarajatlar ko'rinmaydi |
+| **accountant** (Buxgalter) | To'lov, xarajat, ish haqi, hisobotlar, Excel. Mavjud narxni o'zgartira olmaydi |
+| **manager** (eski rol) | Foydalanuvchilar va sozlamalardan tashqari hammasi |
+| **user** (Kirish yo'q) | Hech narsa. Kirishni yopish uchun ham shu rol qo'yiladi |
 
-### Delete Restrictions
-- Only `manager` and `admin` roles can delete records
-- All other operations require authentication
-- Role validation enforced on server side
+- Huquqlar `server.js` dagi `ACCESS_RULES` jadvalida. Unda yozilmagan endpoint faqat `admin` ga ochiq
+- Rolga yopiq maydonlar (`HIDDEN_FIELDS`) javobdan serverda olib tashlanadi
+- Parol almashtirilsa, eski kirishlar bekor bo'ladi
+
+---
+
+## 🖥️ Korxona ichida server qilish (Windows, domensiz)
+
+1. Dastur turgan papkada `install-server.bat` ni ikki marta bosing va administrator ruxsatini bering. Oxirida "TAYYOR" va manzil chiqadi: `https://kompyuter-nomi:5000`.
+2. Server kompyuterida manzilni ochib, birinchi foydalanuvchini (rahbarni) **darhol** yarating: bo'sh bazada birinchi ro'yxatdan o'tgan odam rahbar bo'ladi.
+3. Boshqa kompyuterlarga `C:\Users\user\accounting-app-run\cert\server.cer` faylini fleshkada olib boring: ikki marta bosing → "Установить сертификат / Install Certificate" → "Локальный компьютер / Local Machine" → "Доверенные корневые центры сертификации / Trusted Root Certification Authorities". Keyin brauzerni qayta oching. `server.key` ni hech kimga bermang.
+
+- Tayyor papka: `scripts/build-package.sh <papka>` hammasi ichida bo'lgan `Buxgalteriya.zip` yig'adi (Node.js, kutubxonalar, cloudflared). Internet va Node.js o'rnatish kerak emas.
+- Birinchi ma'lumot: Sozlamalar → "Boshlang'ich ma'lumot (Excel)" → Shablon, to'ldirib qayta yuklang.
+- Yangilash: yangi fayllarni oling va `install-server.bat` ni qayta bosing. Baza, zaxiralar va sertifikat saqlanadi.
+- O'chirish: buyruq oynasida `install-server.bat -Remove`. Ma'lumotlar qoladi.
+- Boshqa kompyuter kira olmasa: ikkalasi bitta tarmoqdami (mehmon Wi-Fi emasmi), nom ishlamasa IP manzil bilan urinib ko'ring. IP o'zgarib turmasligi uchun uni routerda band qilib qo'ying.
+- Routerda 5000-portni internetga ochmang.
+- O'rnatgich kompyuterning avtomatik uxlashini (tokda turganda) o'chiradi. Kompyuter o'chiq bo'lsa, dastur hech kimda ishlamaydi.
+
+---
+
+## 🌐 Internetdan kirish (Cloudflare Tunnel)
+
+Avval `install-server.bat` o'rnatilgan va rahbar hisobi ochilgan bo'lsin. Routerda port ochilmaydi.
+
+- **Vaqtinchalik, domensiz:** `start-online.bat`. `https://...trycloudflare.com` manzili chiqadi va nusxalanadi. Har safar yangi, oyna yopilsa ishlamaydi. Cloudflare buni sinov uchun beradi, doimiy ishga mo'ljallanmagan.
+- **Doimiy, domen bilan:** domenni Cloudflare hisobiga ulang, Zero Trust → Networks → Tunnels da tunnel oching, Public hostname xizmatini `HTTP`, `127.0.0.1:5001` qiling. Berilgan tokenni administrator buyruq oynasida: `start-online.bat -Token <token>`. O'chirish: `start-online.bat -Remove`. Access bo'limida faqat xodimlar emailiga ruxsat bering.
+- Login oynasi internetda ko'rinadi: hamma parol uzun va takrorlanmas bo'lsin. Trafik Cloudflare serverlaridan o'tadi, u yerda ochiladi va qayta shifrlanadi.
+
+---
+
+## 🔒 Internetga chiqarishdan oldin
+
+1. **Birinchi administratorni darhol yarating.** Bo'sh bazada birinchi ro'yxatdan o'tgan odam admin bo'ladi - buni server internetga ochilishidan oldin qiling.
+2. **HTTPS.** Node serverni to'g'ridan-to'g'ri ochmang, oldiga proksi qo'ying. Caddy sertifikatni o'zi oladi, `Caddyfile`:
+   ```
+   buxgalteriya.example.uz {
+       reverse_proxy localhost:5000
+   }
+   ```
+   `.env` ga `TRUST_PROXY=1` yozing, 5000-portni tashqaridan yoping.
+3. **Kalit.** `JWT_SECRET` bo'sh bo'lsa, server uni yaratib `.jwt-secret` faylida saqlaydi. Bu fayl va `.env` hech kimga berilmaydi. Diski vaqtinchalik xostingda (Heroku va h.k.) kalitni o'zingiz bering, SQLite bazasi esa u yerda saqlanib qolmaydi.
+
+### Kunlik zaxira
+
+Server har kuni `backups/accounting-YYYY-MM-DD.db` nusxasini oladi, oxirgi 30 tasini saqlaydi (`BACKUP_DIR` bilan boshqa diskka yo'naltirish mumkin). Nusxalar shu kompyuterda turadi, haftada bir marta boshqa joyga ham ko'chiring.
+
+Tiklash: serverni to'xtating, `accounting.db` ni boshqa nomga o'zgartiring, kerakli nusxani `accounting.db` nomi bilan o'rniga ko'chiring, serverni ishga tushiring.
 
 ---
 
@@ -287,7 +373,7 @@ docker run -p 5000:5000 accounting-app
 3. Create app: `heroku create your-app-name`
 4. Set environment variable:
    ```bash
-   heroku config:set JWT_SECRET=your-production-secret
+   heroku config:set JWT_SECRET=$(openssl rand -hex 48)
    ```
 5. Deploy:
    ```bash
@@ -430,7 +516,7 @@ accounting-app/
 
 ✅ **Multi-User Support**
 - User authentication (JWT)
-- Three role levels (user, manager, admin)
+- Five roles (rahbar, sex ustasi, omborchi, sotuvchi, buxgalter)
 - Permission-based operations
 - Session management
 - Password hashing (bcryptjs)
